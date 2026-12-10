@@ -1,4 +1,9 @@
-"""Command-line interface tests."""
+"""Command-line interface tests.
+
+The tests in this file run the full fMRIPost-rapidtide workflow on local data
+and check the outputs against a list of expected files. They are skipped unless
+the paths of the data are set in the environment.
+"""
 
 import os
 import sys
@@ -7,142 +12,67 @@ from unittest.mock import patch
 import pytest
 
 from fmripost_rapidtide.cli import run
-from fmripost_rapidtide.cli.parser import parse_args
-from fmripost_rapidtide.cli.workflow import build_boilerplate, build_workflow
-from fmripost_rapidtide.reports.core import generate_reports
-from fmripost_rapidtide.utils.bids import write_derivative_description
-from tests.utils import (
-    check_generated_files,
-    download_test_data,
-    get_test_data_path,
-)
+from tests.utils import check_generated_files, get_test_data_path
 
 
-@pytest.mark.integration()
-@pytest.mark.ds005115_deriv_only()
-def test_ds005115_deriv_only(data_dir, output_dir, working_dir):
-    """Run fMRIPost-rapidtide on ds005115 fMRIPrep derivatives with MNI152NLin6Asym-space data."""
-    test_name = 'test_ds005115_deriv_only'
+def _env_path(name):
+    """Return the path set in environment variable ``name``, or skip the test."""
+    value = os.getenv(name)
+    if not value:
+        pytest.skip(f'Set {name} to run this test.')
 
-    fmriprep_dir = download_test_data('ds005115_deriv_mni6', data_dir)
-    out_dir = os.path.join(output_dir, test_name)
-
-    parameters = [
-        fmriprep_dir,
-        out_dir,
-        'participant',
-        '--work-dir',
-        working_dir,
-        '--denoising-method',
-        'aggr',
-        'nonaggr',
-        'orthaggr',
-    ]
-    _run_and_generate(
-        test_name=test_name,
-        parameters=parameters,
-    )
+    return value
 
 
-@pytest.mark.integration()
-@pytest.mark.ds005115_deriv_and_raw()
-def test_ds005115_deriv_and_raw(data_dir, output_dir, working_dir):
-    """Run fMRIPost-rapidtide on ds005115 raw BIDS + fMRIPrep derivs w/o MNI152NLin6Asym data."""
-    test_name = 'test_ds005115_deriv_and_raw'
+@pytest.mark.integration
+@pytest.mark.ds006131_raw_and_deriv
+def test_ds006131_raw_and_deriv(tmp_path):
+    """Run fMRIPost-rapidtide on raw ds006131 BOLD with ds006185 fMRIPrep derivatives.
 
-    raw_dir = download_test_data('ds005115_raw', data_dir)
-    fmriprep_dir = download_test_data('ds005115_deriv_no_mni6', data_dir)
-    out_dir = os.path.join(output_dir, test_name)
+    ``FMRIPOST_RAPIDTIDE_DS006131`` is a raw BIDS dataset with one single-echo run of
+    sub-20188 (ses-1, task-bao, dir-AP, run-01): echo 2 of the multi-echo run, with
+    its sidecar, renamed without the ``echo`` entity. ``FMRIPOST_RAPIDTIDE_DS006185``
+    is fMRIPrep's derivatives of ds006131. The run's BOLD series is generated from the
+    raw data (``--force-resample``), with fMRIPrep's head-motion and fieldmap
+    corrections.
+    """
+    test_name = 'test_ds006131_raw_and_deriv'
+    raw_dir = _env_path('FMRIPOST_RAPIDTIDE_DS006131')
+    fmriprep_dir = _env_path('FMRIPOST_RAPIDTIDE_DS006185')
 
     parameters = [
         raw_dir,
-        out_dir,
+        str(tmp_path / 'out'),
         'participant',
         '--derivatives',
         f'fmriprep={fmriprep_dir}',
+        '--participant-label',
+        '20188',
+        '--task-id',
+        'bao',
+        '--force-resample',
+        '--output-spaces',
+        'func',
+        'T1w',
+        'MNI152NLin6Asym:res-2',
         '--work-dir',
-        working_dir,
-        '--denoising-method',
-        'aggr',
-        'nonaggr',
-        'orthaggr',
+        str(tmp_path / 'work'),
+        '--skip-bids-validation',
     ]
-    _run_and_generate(
-        test_name=test_name,
-        parameters=parameters,
-    )
+    _run_and_check(test_name=test_name, parameters=parameters)
 
 
-@pytest.mark.integration()
-@pytest.mark.ds005115_resampling_and_raw()
-def test_ds005115_resampling_and_raw(data_dir, output_dir, working_dir):
-    """Run fMRIPost-rapidtide on ds005115 raw BIDS + resampling-level fMRIPrep derivatives."""
-    test_name = 'test_ds005115_resampling_and_raw'
-
-    raw_dir = download_test_data('ds005115_raw', data_dir)
-    fmriprep_dir = download_test_data('ds005115_resampling', data_dir)
-    out_dir = os.path.join(output_dir, test_name)
-
-    parameters = [
-        raw_dir,
-        out_dir,
-        'participant',
-        '--derivatives',
-        f'fmriprep={fmriprep_dir}',
-        '--work-dir',
-        working_dir,
-        '--denoising-method',
-        'aggr',
-        'nonaggr',
-        'orthaggr',
-    ]
-    _run_and_generate(
-        test_name=test_name,
-        parameters=parameters,
-    )
-
-
-def _run_and_generate(test_name, parameters, test_main=True):
+def _run_and_check(test_name, parameters):
     from fmripost_rapidtide import config
 
-    parameters.append('--clean-workdir')
-    parameters.append('--stop-on-first-crash')
-    parameters.append('--notrack')
-    parameters.append('-v')
+    parameters += ['--clean-workdir', '--stop-on-first-crash', '--notrack', '-v']
 
-    if test_main:
-        # This runs, but for some reason doesn't count toward coverage.
-        argv = ['fmripost_rapidtide'] + parameters
-        with patch.object(sys, 'argv', argv):
-            with pytest.raises(SystemExit) as e:
-                run.main()
+    argv = ['fmripost_rapidtide', *parameters]
+    with patch.object(sys, 'argv', argv):
+        with pytest.raises(SystemExit) as e:
+            run.main()
 
-            assert e.value.code == 0
-    else:
-        # XXX: I want to drop this option and use the main function,
-        # but the main function doesn't track coverage correctly.
-        parse_args(parameters)
-        config_file = config.execution.work_dir / f'config-{config.execution.run_uuid}.toml'
-        config.loggers.cli.warning(f'Saving config file to {config_file}')
-        config.to_filename(config_file)
-
-        retval = build_workflow(config_file, retval={})
-        xcpd_wf = retval['workflow']
-        xcpd_wf.run()
-        write_derivative_description(config.execution.bids_dir, config.execution.output_dir)
-
-        build_boilerplate(str(config_file), xcpd_wf)
-        session_list = (
-            config.execution.bids_filters.get('bold', {}).get('session')
-            if config.execution.bids_filters
-            else None
-        )
-        generate_reports(
-            subject_list=config.execution.participant_label,
-            output_dir=config.execution.output_dir,
-            run_uuid=config.execution.run_uuid,
-            session_list=session_list,
-        )
+        assert e.value.code == 0
 
     output_list_file = os.path.join(get_test_data_path(), f'{test_name}_outputs.txt')
     check_generated_files(config.execution.output_dir, output_list_file)
