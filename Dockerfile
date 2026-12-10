@@ -1,4 +1,4 @@
-# fMRIPost-Rapidtide Docker Container Image distribution
+# fMRIPost-rapidtide Docker Container Image distribution
 #
 # MIT License
 #
@@ -78,6 +78,15 @@ RUN mkdir /opt/workbench && \
     rm -rf /opt/workbench/libs_linux64_software_opengl /opt/workbench/plugins_linux64 && \
     strip --remove-section=.note.ABI-tag /opt/workbench/libs_linux64/libQt5Core.so.5
 
+#
+# Pre-fetch templates
+#
+FROM ghcr.io/astral-sh/uv:python3.14-alpine AS templates
+ENV TEMPLATEFLOW_HOME="/templateflow"
+RUN uv pip install --system templateflow
+COPY scripts/fetch_templates.py fetch_templates.py
+RUN python fetch_templates.py
+
 # Micromamba
 FROM downloader AS micromamba
 
@@ -89,7 +98,7 @@ RUN apt-get update && \
 
 WORKDIR /
 # Bump the date to current to force update micromamba
-RUN echo "2024.02.06"
+RUN echo "2026.12.10"
 RUN curl -Ls https://micro.mamba.pm/api/micromamba/linux-64/latest | tar -xvj bin/micromamba
 
 ENV MAMBA_ROOT_PREFIX="/opt/conda"
@@ -102,7 +111,7 @@ RUN micromamba create -y -f /tmp/env.yml && \
 # Check if this is still necessary when updating the base image.
 ENV PATH="/opt/conda/envs/fmripost_rapidtide/bin:$PATH" \
     UV_USE_IO_URING=0
-RUN npm install -g svgo@^3.2.0 bids-validator@^1.14.0 && \
+RUN npm install -g svgo@^3.2.0 bids-validator@1.14.10 && \
     rm -r ~/.npm
 
 #
@@ -193,12 +202,9 @@ ENV PATH="/opt/conda/envs/fmripost_rapidtide/bin:$PATH" \
     CPATH="/opt/conda/envs/fmripost_rapidtide/include:$CPATH" \
     LD_LIBRARY_PATH="/opt/conda/envs/fmripost_rapidtide/lib:$LD_LIBRARY_PATH"
 
-# Precaching atlases
-COPY scripts/fetch_templates.py fetch_templates.py
-RUN python fetch_templates.py && \
-    rm fetch_templates.py && \
-    find $HOME/.cache/templateflow -type d -exec chmod go=u {} + && \
-    find $HOME/.cache/templateflow -type f -exec chmod go=u {} +
+# Templates that (nearly) every run uses; see scripts/fetch_templates.py
+COPY --link --from=templates /templateflow /home/fmripost_rapidtide/.cache/templateflow
+RUN chmod -R go=u $HOME/.cache/templateflow
 
 # FSL environment
 ENV LANG="C.UTF-8" \
@@ -217,7 +223,7 @@ ENV LANG="C.UTF-8" \
 ENV MKL_NUM_THREADS=1 \
     OMP_NUM_THREADS=1
 
-# Installing fMRIPost-Rapidtide
+# Installing fMRIPost-rapidtide
 COPY --from=src /src/dist/*.whl .
 RUN pip install --no-cache-dir $( ls *.whl )[test]
 
@@ -236,8 +242,8 @@ ARG BUILD_DATE
 ARG VCS_REF
 ARG VERSION
 LABEL org.label-schema.build-date=$BUILD_DATE \
-      org.label-schema.name="fMRIPost-Rapidtide" \
-      org.label-schema.description="fMRIPost-Rapidtide - fMRI post-processing with Rapidtide" \
+      org.label-schema.name="fMRIPost-rapidtide" \
+      org.label-schema.description="fMRIPost-rapidtide - fMRI post-processing with Rapidtide" \
       org.label-schema.url="https://fmripost_rapidtide.org" \
       org.label-schema.vcs-ref=$VCS_REF \
       org.label-schema.vcs-url="https://github.com/nipreps/fmripost_rapidtide" \
