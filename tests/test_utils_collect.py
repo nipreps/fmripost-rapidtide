@@ -575,3 +575,15 @@ def test_collect_run_multi_echo(tmp_path):
     assert _names(inputs.confounds) == 'sub-01_task-rest_run-1_desc-confounds_timeseries.tsv'
     assert inputs.hmc is not None
     assert inputs.coreg_chain is not None
+
+
+def test_collect_run_fmriprep25_fieldmap_transform(tmp_path):
+    """fMRIPrep 25's ``from-boldref``, ``desc-fmap`` transform name is collected."""
+    func = FUNC_MINIMAL + [{**FUNC_FMAP[0], 'desc': 'fmap'}]
+    root = _make(tmp_path, 'fmriprep25', {'01': {'fmap': FMAP, 'func': func}})
+
+    inputs = collect_run(_raw(), fmriprep_dirs=[root])
+    assert inputs.fmap_id == 'auto00000'
+    assert _names(inputs.run2fmap) == (
+        'sub-01_task-rest_run-1_from-boldref_to-auto00000_mode-image_desc-fmap_xfm.txt'
+    )

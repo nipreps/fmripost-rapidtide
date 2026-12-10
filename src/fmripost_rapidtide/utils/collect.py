@@ -15,6 +15,7 @@ from collections.abc import Iterable, Sequence
 from functools import cache
 from pathlib import Path
 
+import msgspec
 from bids.layout import parse_file_entities
 from nipost.bids import collect_derivatives, collect_fieldmaps, load_spec, sanitize_space
 
@@ -101,9 +102,35 @@ def _rapidtide_spec() -> dict:
     return load_spec(load_data('rapidtide.yml'))
 
 
+#: fMRIPrep 25 names the run's BOLD-reference-to-fieldmap transform
+#: ``from-boldref_to-<fmapid>_mode-image_desc-fmap_xfm.txt``, which nipost's
+#: ``func`` spec does not match (it expects ``from-run`` with ``desc-fmap``,
+#: or ``from-boldref`` without a ``desc``).
+_RUN2FMAP_BOLDREF_DESC = {
+    'datatype': 'func',
+    'from': 'boldref',
+    'to': '{fmapid}',
+    'desc': 'fmap',
+    'mode': 'image',
+    'suffix': 'xfm',
+    'extension': '.txt',
+}
+
+
 @cache
 def _nipost_spec(name: str) -> dict:
-    return load_spec(name)
+    spec = load_spec(name)
+    if name != 'func':
+        return spec
+
+    group = spec['fmap_transforms']
+    query = group.queries['run2fmap']
+    if _RUN2FMAP_BOLDREF_DESC in query.entities:
+        return spec
+
+    entities = [query.entities[0], _RUN2FMAP_BOLDREF_DESC, *query.entities[1:]]
+    queries = {**group.queries, 'run2fmap': msgspec.structs.replace(query, entities=entities)}
+    return {**spec, 'fmap_transforms': msgspec.structs.replace(group, queries=queries)}
 
 
 def reference_key(space: str, spec: dict) -> str:
