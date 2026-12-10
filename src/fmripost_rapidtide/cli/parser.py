@@ -37,6 +37,7 @@ def _build_parser(**kwargs):
     from functools import partial
     from pathlib import Path
 
+    from niworkflows.utils.spaces import OutputReferencesAction
     from packaging.version import Version
     from rapidtide.workflows.rapidtide_parser import (
         DEFAULT_CORRWEIGHTING,
@@ -57,8 +58,6 @@ def _build_parser(**kwargs):
     )
 
     from fmripost_rapidtide.cli.version import check_latest, is_flagged
-
-    # from niworkflows.utils.spaces import OutputReferencesAction
 
     class IndicateSpecifiedAction(Action):
         def __call__(self, parser, namespace, values, option_string=None):
@@ -111,6 +110,21 @@ def _build_parser(**kwargs):
 
         if value < 0:
             raise parser.error(f"Argument can't be negative. Received {value}.")
+
+        return value
+
+    def _slice_time_ref(value, parser):
+        """Parse a slice-time reference, as fMRIPrep's ``--slice-time-ref`` does."""
+        value = {'start': 0, 'middle': 0.5}.get(value, value)
+        try:
+            value = float(value)
+        except ValueError:
+            raise parser.error(
+                f"Slice time reference must be number, 'start', or 'middle'. Received {value}."
+            ) from None
+
+        if not 0 <= value <= 1:
+            raise parser.error(f'Slice time reference must be in range 0-1. Received {value}.')
 
         return value
 
@@ -172,8 +186,7 @@ def _build_parser(**kwargs):
 
     verstr = f'fMRIPost-rapidtide v{config.environment.version}'
     currentv = Version(config.environment.version)
-    # Used by the help of --output-spaces, which is disabled for now
-    is_release = not any(  # noqa: F841
+    is_release = not any(
         (currentv.is_devrelease, currentv.is_prerelease, currentv.is_postrelease),
     )
 
@@ -190,6 +203,7 @@ def _build_parser(**kwargs):
     PositiveInt = partial(_min_one, parser=parser)
     NonNegativeInt = partial(_non_negative_int, parser=parser)
     BIDSFilter = partial(_bids_filter, parser=parser)
+    SliceTimeRef = partial(_slice_time_ref, parser=parser)
 
     # Arguments as specified by BIDS-Apps
     # required, positional arguments
@@ -781,34 +795,76 @@ def _build_parser(**kwargs):
     )
 
     g_conf = parser.add_argument_group('Workflow configuration')
-    g_conf.add_argument(
-        '--ignore',
-        required=False,
-        action='store',
-        nargs='+',
-        default=['fieldmaps'],
-        choices=['fieldmaps', 'slicetiming', 'fmap-jacobian'],
-        help=(
-            'Ignore selected aspects of the input dataset to disable corresponding '
-            'parts of the resampling workflow (a space delimited list)'
+    g_resample = parser.add_argument_group(
+        'Options for resampling the raw BOLD series',
+        description=(
+            'BOLD series fMRIPrep did not write are generated from the raw BOLD series, '
+            'replaying what fMRIPrep did: slice-timing correction, and fieldmap correction '
+            'with or without Jacobian modulation. These decisions are read from '
+            "fMRIPrep's outputs and run configuration (fmriprep.toml); the options below "
+            'only override them when those records are missing or ambiguous.'
         ),
     )
-    # Disable output spaces until warping works
-    # g_conf.add_argument(
-    #     '--output-spaces',
-    #     nargs='*',
-    #     action=OutputReferencesAction,
-    #     help="""\
-    # Standard and non-standard spaces to resample denoised functional images to. \
-    # Standard spaces may be specified by the form \
-    # ``<SPACE>[:cohort-<label>][:res-<resolution>][...]``, where ``<SPACE>`` is \
-    # a keyword designating a spatial reference, and may be followed by optional, \
-    # colon-separated parameters. \
-    # Non-standard spaces imply specific orientations and sampling grids. \
-    # For further details, please check out \
-    # https://fmriprep.readthedocs.io/en/%s/spaces.html"""
-    #    % (currentv.base_version if is_release else 'latest'),
-    # )
+    g_resample.add_argument(
+        '--force-resample',
+        action='store_true',
+        default=False,
+        help=(
+            'Generate the BOLD series rapidtide runs on from the raw BOLD series, even if '
+            'fMRIPrep wrote it.'
+        ),
+    )
+    g_resample.add_argument(
+        '--fmriprep-stc',
+        action='store',
+        choices=['auto', 'on', 'off'],
+        default='auto',
+        help=(
+            'Whether fMRIPrep applied slice-timing correction. "auto" (default) reads it '
+            'from fMRIPrep\'s outputs; "on" corrects to --slice-time-ref.'
+        ),
+    )
+    g_resample.add_argument(
+        '--slice-time-ref',
+        required=False,
+        action='store',
+        default=0.5,
+        type=SliceTimeRef,
+        help=(
+            'With --fmriprep-stc on: the time of the reference slice to correct BOLD values '
+            'to, as a fraction of acquisition time. 0 indicates the start, 0.5 the '
+            'midpoint, and 1 the end of acquisition. The alias `start` corresponds to 0, '
+            'and `middle` to 0.5. The default value is 0.5.'
+        ),
+    )
+    g_resample.add_argument(
+        '--fmap-jacobian',
+        action='store',
+        choices=['auto', 'on', 'off'],
+        default='auto',
+        help=(
+            'Whether fMRIPrep modulated fieldmap correction by the Jacobian. "auto" '
+            "(default) reads it from fMRIPrep's run configuration and fieldmaps."
+        ),
+    )
+    g_conf.add_argument(
+        '--output-spaces',
+        nargs='*',
+        action=OutputReferencesAction,
+        help=(
+            'Spaces to write the denoised BOLD series in. Rapidtide runs in the BOLD '
+            'reference space of each run, and its denoised series is resampled to each '
+            'output space. Standard spaces take the form '
+            '``<SPACE>[:cohort-<label>][:res-<resolution>]``, where ``<SPACE>`` is a '
+            'TemplateFlow template; without ``res``, the template is sampled at the '
+            'resolution of the BOLD series. The nonstandard spaces ``T1w``/``anat`` (the '
+            'anatomical reference) and ``func``/``run`` (the BOLD reference) '
+            'are also supported. The default is ``MNI152NLin6Asym:res-2``. '
+            'Without any value, no denoised series are written. '
+            'For details, see https://fmriprep.readthedocs.io/en/'
+            f'{currentv.base_version if is_release else "latest"}/spaces.html'
+        ),
+    )
     g_conf.add_argument(
         '--dummy-scans',
         required=False,

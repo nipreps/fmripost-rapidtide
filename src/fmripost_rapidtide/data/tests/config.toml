@@ -54,7 +54,6 @@ regressderivs = 0
 outputlevel = "normal"
 autorespdelete = false
 err_on_warn = false
-spaces = "MNI152NLin6Asym"
 
 [nipype]
 crashfile_format = "txt"
@@ -69,9 +68,3 @@ stop_on_first_crash = false
 [nipype.plugin_args]
 maxtasksperchild = 1
 raise_insufficient = false
-
-[execution.bids_filters.t1w]
-reconstruction = "<Query.NONE: 1>"
-
-[execution.bids_filters.t2w]
-reconstruction = "<Query.NONE: 1>"

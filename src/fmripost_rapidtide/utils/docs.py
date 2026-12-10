@@ -37,7 +37,10 @@ from fmripost_rapidtide.data import load as load_data
 def _write_skeleton(root):
     """Write a minimal fMRIPrep derivatives dataset with one BOLD run of sub-01.
 
-    The BOLD series is a tiny image: building the workflows reads its header only.
+    The run has its BOLD series in its BOLD reference space (fMRIPrep's ``func`` output
+    space), which rapidtide runs on, and the anatomical derivatives and transforms that
+    the outputs in MNI152NLin6Asym need. Images are tiny and transforms are empty:
+    building the workflows reads the headers only.
     """
     import nibabel as nb
     import numpy as np
@@ -54,20 +57,32 @@ def _write_skeleton(root):
         ),
     )
     func_dir = root / 'sub-01' / 'func'
+    anat_dir = root / 'sub-01' / 'anat'
     func_dir.mkdir(parents=True)
-    stem = 'sub-01_task-rest_space-MNI152NLin6Asym_res-2_desc-preproc_bold'
+    anat_dir.mkdir(parents=True)
+
+    prefix = 'sub-01_task-rest'
     bold = nb.Nifti1Image(np.zeros((2, 2, 2, 10), dtype=np.int16), np.diag([2, 2, 2, 1]))
     bold.header.set_xyzt_units('mm', 'sec')
     bold.header['pixdim'][4] = 2.0
-    bold.to_filename(func_dir / f'{stem}.nii.gz')
-    mask = nb.Nifti1Image(np.ones(bold.shape[:3], dtype=np.uint8), bold.affine)
-    mask.to_filename(func_dir / f'{stem.replace("desc-preproc_bold", "desc-brain_mask")}.nii.gz')
-    (func_dir / f'{stem}.json').write_text(json.dumps({'RepetitionTime': 2.0}))
+    bold.to_filename(func_dir / f'{prefix}_desc-preproc_bold.nii.gz')
+    (func_dir / f'{prefix}_desc-preproc_bold.json').write_text(
+        json.dumps({'RepetitionTime': 2.0}),
+    )
+    volume = nb.Nifti1Image(np.ones(bold.shape[:3], dtype=np.uint8), bold.affine)
+    volume.to_filename(func_dir / f'{prefix}_desc-brain_mask.nii.gz')
+    volume.to_filename(func_dir / f'{prefix}_desc-coreg_boldref.nii.gz')
+    (func_dir / f'{prefix}_from-boldref_to-T1w_mode-image_desc-coreg_xfm.txt').touch()
     columns = ['trans_x', 'trans_y', 'trans_z', 'rot_x', 'rot_y', 'rot_z']
     rows = ['\t'.join(['0'] * len(columns))] * bold.shape[3]
-    (func_dir / 'sub-01_task-rest_desc-confounds_timeseries.tsv').write_text(
+    (func_dir / f'{prefix}_desc-confounds_timeseries.tsv').write_text(
         '\n'.join(['\t'.join(columns), *rows]) + '\n',
     )
+
+    for name in ('dseg', 'desc-preproc_T1w', 'desc-brain_mask'):
+        volume.to_filename(anat_dir / f'sub-01_{name}.nii.gz')
+
+    (anat_dir / 'sub-01_from-T1w_to-MNI152NLin6Asym_mode-image_xfm.h5').touch()
     return root
 
 

@@ -1,8 +1,7 @@
 """Tests for fmripost_rapidtide.workflows."""
 
-from fmripost_rapidtide.utils.docs import mock_config
-
 from fmripost_rapidtide import config
+from fmripost_rapidtide.utils.docs import mock_config
 
 
 def test_init_rapidtide_fit_wf(tmp_path_factory):

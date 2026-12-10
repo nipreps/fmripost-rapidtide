@@ -20,7 +20,7 @@
 #
 #     https://www.nipreps.org/community/licensing/
 #
-"""Tests for the command-line parser."""
+"""Tests for the output-space and resampling options of the command-line parser."""
 
 import pytest
 
@@ -29,6 +29,62 @@ from fmripost_rapidtide.cli.parser import _build_parser
 
 def _parse(tmp_path, *args):
     return _build_parser().parse_args([str(tmp_path), str(tmp_path / 'out'), 'participant', *args])
+
+
+def test_resampling_defaults(tmp_path):
+    opts = _parse(tmp_path)
+    assert opts.force_resample is False
+    assert opts.fmriprep_stc == 'auto'
+    assert opts.fmap_jacobian == 'auto'
+    assert opts.slice_time_ref == 0.5
+
+
+def test_resampling_options(tmp_path):
+    opts = _parse(
+        tmp_path,
+        '--force-resample',
+        '--fmriprep-stc',
+        'on',
+        '--fmap-jacobian',
+        'off',
+        '--slice-time-ref',
+        '0.25',
+    )
+    assert opts.force_resample is True
+    assert opts.fmriprep_stc == 'on'
+    assert opts.fmap_jacobian == 'off'
+    assert opts.slice_time_ref == 0.25
+
+
+@pytest.mark.parametrize(('value', 'expected'), [('start', 0.0), ('middle', 0.5), ('1', 1.0)])
+def test_slice_time_ref_aliases(tmp_path, value, expected):
+    assert _parse(tmp_path, '--slice-time-ref', value).slice_time_ref == expected
+
+
+@pytest.mark.parametrize(
+    'args',
+    [
+        ['--slice-time-ref', 'end'],
+        ['--slice-time-ref', '1.5'],
+        ['--fmriprep-stc', 'maybe'],
+        # Replaced by the options above: fMRIPrep's records decide
+        ['--ignore', 'slicetiming'],
+    ],
+)
+def test_invalid_options(tmp_path, args):
+    with pytest.raises(SystemExit):
+        _parse(tmp_path, *args)
+
+
+def test_output_spaces(tmp_path):
+    assert _parse(tmp_path).output_spaces is None
+
+    opts = _parse(tmp_path, '--output-spaces', 'MNI152NLin2009cAsym:res-2', 'T1w', 'func')
+    assert [str(ref) for ref in opts.output_spaces.references] == [
+        'MNI152NLin2009cAsym:res-2',
+        'T1w',
+        'func',
+    ]
 
 
 def test_bids_filter_file(tmp_path):
@@ -126,24 +182,27 @@ def test_explicit_dests(tmp_path):
     from fmripost_rapidtide.cli.parser import _explicit_dests
 
     parser = _build_parser()
-    args = [str(tmp_path), str(tmp_path / 'out'), 'participant', '--ignore', 'slicetiming']
+    args = [str(tmp_path), str(tmp_path / 'out'), 'participant', '--fmriprep-stc', 'auto']
     assert _explicit_dests(parser, args) == {
         'bids_dir',
         'output_dir',
         'analysis_level',
-        'ignore',
+        'fmriprep_stc',
     }
     # Defaults are restored after the second parse
-    assert parser.get_default('ignore') == ['fieldmaps']
+    assert parser.get_default('fmriprep_stc') == 'auto'
     assert parser.get_default('work_dir') is not None
 
 
 @pytest.mark.parametrize(
     ('args', 'dests'),
     [
+        # OutputReferencesAction reads its destination from the namespace
+        (['--output-spaces', 'MNI152NLin6Asym:res-2', 'T1w'], {'output_spaces'}),
+        (['--output-spaces'], {'output_spaces'}),
         # Repeated options read their earlier values
+        (['--output-spaces', 'T1w', '--output-spaces', 'func'], {'output_spaces'}),
         (['-vv', '-v'], {'verbose_count'}),
-        # ToDict reads its destination from the namespace
         (['--derivatives', 'fmriprep=/data/fmriprep'], {'derivatives'}),
         (['--debug', 'all'], {'debug'}),
     ],
@@ -157,11 +216,11 @@ def test_explicit_dests_custom_actions(tmp_path, args, dests):
     parser = _build_parser()
     args = [str(tmp_path), str(tmp_path / 'out'), 'participant', *args]
     expected = vars(parser.parse_args(args))
-    explicit = _explicit_dests(parser, args, Namespace(dummy_scans=2))
-    assert explicit == {'bids_dir', 'output_dir', 'analysis_level', 'dummy_scans', *dests}
+    explicit = _explicit_dests(parser, args, Namespace(fmriprep_stc='on'))
+    assert explicit == {'bids_dir', 'output_dir', 'analysis_level', 'fmriprep_stc', *dests}
     # The values of the second parse are not used, but the defaults must be untouched
     assert vars(parser.parse_args(args)).keys() == expected.keys()
-    assert parser.get_default('derivatives') is None
+    assert parser.get_default('output_spaces') is None
     assert parser.get_default('verbose_count') == 0
 
 
@@ -187,8 +246,8 @@ def _config_parse(tmp_path, *args, execution='', namespace=None, wrap=list):
         'log_level = 20\n'
         f'{execution}'
         '[workflow]\n'
-        'ignore = ["slicetiming"]\n'
-        'dummy_scans = 2\n'
+        'fmriprep_stc = "off"\n'
+        'err_on_warn = true\n'
     )
     parse_args(
         wrap(
@@ -210,8 +269,8 @@ def test_config_file_values_kept(tmp_path, restore_config):
     """Values in the config file are not overwritten by argparse defaults."""
     config = restore_config
     _config_parse(tmp_path)
-    assert config.workflow.ignore == ['slicetiming']
-    assert config.workflow.dummy_scans == 2
+    assert config.workflow.fmriprep_stc == 'off'
+    assert config.workflow.err_on_warn is True
     assert config.execution.work_dir == tmp_path / 'file_work'
     assert config.execution.log_level == 20
     assert config.execution.output_dir == tmp_path / 'out'
@@ -222,14 +281,14 @@ def test_config_file_cli_overrides(tmp_path, restore_config):
     config = restore_config
     _config_parse(
         tmp_path,
-        '--ignore',
-        'fmap-jacobian',
+        '--fmriprep-stc',
+        'on',
         '-w',
         str(tmp_path / 'cli_work'),
         '-vv',
     )
-    assert config.workflow.ignore == ['fmap-jacobian']
-    assert config.workflow.dummy_scans == 2
+    assert config.workflow.fmriprep_stc == 'on'
+    assert config.workflow.err_on_warn is True
     assert config.execution.work_dir == tmp_path / 'cli_work'
     assert config.execution.log_level == 15
 
@@ -261,17 +320,17 @@ def test_config_file_namespace_overrides(tmp_path, restore_config):
     from argparse import Namespace
 
     config = restore_config
-    _config_parse(tmp_path, namespace=Namespace(dummy_scans=5))
-    assert config.workflow.dummy_scans == 5
-    assert config.workflow.ignore == ['slicetiming']
+    _config_parse(tmp_path, namespace=Namespace(fmriprep_stc='on'))
+    assert config.workflow.fmriprep_stc == 'on'
+    assert config.workflow.err_on_warn is True
 
 
 def test_config_file_iterator_args(tmp_path, restore_config):
     """A one-shot iterator of arguments works with a config file."""
     config = restore_config
-    _config_parse(tmp_path, '--dummy-scans', '5', wrap=iter)
-    assert config.workflow.dummy_scans == 5
-    assert config.workflow.ignore == ['slicetiming']
+    _config_parse(tmp_path, '--fmriprep-stc', 'on', wrap=iter)
+    assert config.workflow.fmriprep_stc == 'on'
+    assert config.workflow.err_on_warn is True
 
 
 def test_config_file_end_to_end(tmp_path, restore_config):
@@ -287,6 +346,9 @@ def test_config_file_end_to_end(tmp_path, restore_config):
     filter_file.write_text('{"task": "rest", "run": [1, "*"], "session": ["01", null]}')
     _config_parse(
         tmp_path,
+        '--output-spaces',
+        'MNI152NLin6Asym:res-2',
+        'T1w',
         '--bids-filter-file',
         str(filter_file),
         '--dummy-scans',
@@ -303,18 +365,27 @@ def test_config_file_end_to_end(tmp_path, restore_config):
         assert type(filters['run'][0]) is int
         assert filters['run'][1] is Query.ANY
         assert filters['session'][1] is Query.NONE
+        assert [str(ref) for ref in config.workflow.spaces.references] == [
+            'MNI152NLin6Asym:res-2',
+            'T1w',
+        ]
         assert config.workflow.dummy_scans == 3
         # Kept from the original config file
-        assert config.workflow.ignore == ['slicetiming']
+        assert config.workflow.fmriprep_stc == 'off'
+        assert config.workflow.err_on_warn is True
 
+    config.init_spaces()
     _check()
 
     config_file = tmp_path / 'written.toml'
     config.to_filename(config_file)
 
     config.execution.bids_filters = None
+    config.execution.output_spaces = None
+    config.workflow.spaces = None
     config.workflow.dummy_scans = None
-    config.workflow.ignore = ['fieldmaps']
+    config.workflow.fmriprep_stc = 'auto'
+    config.workflow.err_on_warn = False
     config.load(config_file, init=('execution',))
     _check()
 

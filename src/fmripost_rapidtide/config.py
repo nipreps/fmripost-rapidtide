@@ -579,8 +579,6 @@ del _oc_policy
 class workflow(_Config):
     """Configure the particular execution graph of this workflow."""
 
-    ignore = None
-    """Ignore particular steps for *fMRIPost-rapidtide*."""
     autosync = None
     """Estimate and apply the initial offsettime of an external regressor using the global
     crosscorrelation."""
@@ -653,8 +651,15 @@ class workflow(_Config):
     """Cast Rapidtide warnings to errors."""
     average_over_runs = False
     """Whether to average lag maps over runs or not. Disabled until it works."""
-    cifti_output = None
-    """Generate HCP Grayordinates, accepts either ``'91k'`` (default) or ``'170k'``."""
+    force_resample = False
+    """Generate the BOLD series rapidtide runs on from the raw BOLD series, even if
+    fMRIPrep wrote it."""
+    fmriprep_stc = 'auto'
+    """Whether fMRIPrep slice-timing corrected the data: ``auto`` (read fMRIPrep's
+    records), ``on`` or ``off``."""
+    fmap_jacobian = 'auto'
+    """Whether fMRIPrep modulated fieldmap correction by the Jacobian: ``auto`` (read
+    fMRIPrep's records), ``on`` or ``off``."""
     dummy_scans = None
     """Set a number of initial scans to be considered nonsteady states."""
     slice_time_ref = 0.5
@@ -839,27 +844,20 @@ def init_spaces(checkpoint=True):
     """Initialize the :attr:`~workflow.spaces` setting."""
     from niworkflows.utils.spaces import Reference, SpatialReferences
 
-    spaces = execution.output_spaces or SpatialReferences()
-    if not isinstance(spaces, SpatialReferences):
+    # Without --output-spaces, write the denoised series in MNI152NLin6Asym at 2 mm.
+    # An empty --output-spaces (already checkpointed by OutputReferencesAction) means
+    # no denoised series are written.
+    spaces = execution.output_spaces
+    if spaces is None:
+        spaces = SpatialReferences([Reference('MNI152NLin6Asym', {'res': '2'})])
+    elif not isinstance(spaces, SpatialReferences):
         spaces = SpatialReferences(
-            [ref for s in spaces.split(' ') for ref in Reference.from_string(s)]
+            [ref for s in spaces.split(' ') if s for ref in Reference.from_string(s)]
         )
 
+    # The cached references are the output spaces (see workflows.base.get_output_spaces)
     if checkpoint and not spaces.is_cached():
         spaces.checkpoint()
-
-    # Add the default standard space if not already present (required by several sub-workflows)
-    if 'MNI152NLin6Asym' not in spaces.get_spaces(nonstandard=False, dim=(3,)):
-        spaces.add(Reference('MNI152NLin6Asym', {}))
-
-    # Ensure user-defined spatial references for outputs are correctly parsed.
-    # Certain options require normalization to a space not explicitly defined by users.
-    # These spaces will not be included in the final outputs.
-    cifti_output = workflow.cifti_output
-    if cifti_output:
-        # CIFTI grayordinates to corresponding FSL-MNI resolutions.
-        vol_res = '2' if cifti_output == '91k' else '1'
-        spaces.add(Reference('MNI152NLin6Asym', {'res': vol_res}))
 
     # Make the SpatialReferences object available
     workflow.spaces = spaces

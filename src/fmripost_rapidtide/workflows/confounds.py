@@ -31,35 +31,37 @@ Calculate BOLD confounds
 
 def init_denoising_confounds_wf(
     bold_file: str,
-    mem_gb: float,
+    mem_gb: dict,
     name: str = 'denoising_confounds_wf',
 ):
     """Calculate rapidtide-related confounds.
 
+    The FC inflation confounds are computed in MNI152NLin6Asym, 2 mm, from the
+    preprocessed and the denoised BOLD series, both resampled to that space.
+
     Parameters
     ----------
     bold_file : str
-    mem_gb : float
+    mem_gb : dict
     name : str, optional
         Default is 'denoising_confounds_wf'.
 
     Inputs
     ------
     preprocessed_bold
+        Preprocessed BOLD series in MNI152NLin6Asym, 2 mm.
     denoised_bold
+        Denoised BOLD series in MNI152NLin6Asym, 2 mm.
     mask
+        Brain mask in MNI152NLin6Asym, 2 mm.
     """
     from nipype.interfaces import utility as niu
     from nipype.pipeline import engine as pe
     from niworkflows.engine.workflows import LiterateWorkflow as Workflow
-    from niworkflows.interfaces.utility import KeySelect
-    from niworkflows.utils.spaces import Reference
-    from smriprep.interfaces.templateflow import TemplateFlowSelect
 
     from fmripost_rapidtide.config import DEFAULT_MEMORY_MIN_GB
     from fmripost_rapidtide.interfaces.bids import DerivativesDataSink
     from fmripost_rapidtide.interfaces.confounds import FCInflation
-    from fmripost_rapidtide.interfaces.misc import ApplyTransforms
     from fmripost_rapidtide.interfaces.reportlets import FCInflationPlotRPT
 
     workflow = Workflow(name=name)
@@ -70,42 +72,10 @@ def init_denoising_confounds_wf(
                 'preprocessed_bold',
                 'denoised_bold',
                 'mask',
-                # Transforms
-                'boldref2anat',
-                'anat2outputspaces',
-                'templates',
             ],
         ),
         name='inputnode',
     )
-
-    # Warp preprocessed and denoised BOLD data to MNI152NLin6Asym-2mm
-    ref = Reference('MNI152NLin6Asym', {'res': 2})
-    select_MNI6_xfm = pe.Node(
-        KeySelect(fields=['anat2outputspaces'], key=ref.fullname),
-        name='select_MNI6',
-        run_without_submitting=True,
-    )
-    select_MNI6_tpl = pe.Node(
-        TemplateFlowSelect(template=ref.fullname, resolution=ref.spec['res']),
-        name='select_MNI6_tpl',
-        run_without_submitting=True,
-    )
-    workflow.connect([
-        (inputnode, select_MNI6_xfm, [
-            ('anat2outputspaces', 'anat2outputspaces'),
-            ('templates', 'keys'),
-        ]),
-    ])  # fmt:skip
-
-    merge_xfms = pe.Node(
-        niu.Merge(2),
-        name='merge_xfms',
-    )
-    workflow.connect([
-        (inputnode, merge_xfms, [('boldref2anat', 'in2')]),
-        (select_MNI6_xfm, merge_xfms, [('anat2outputspaces', 'in1')]),
-    ])  # fmt:skip
 
     # Prepare to merge FC inflation results
     merge_fci_confounds = pe.Node(
@@ -119,47 +89,19 @@ def init_denoising_confounds_wf(
         run_without_submitting=True,
     )
 
-    # Warp mask from boldref to MNI152NLin6Asym
-    warp_mask_to_nlin6 = pe.Node(
-        ApplyTransforms(
-            dimension=3,
-            interpolation='GenericLabel',
-            args='--verbose',
-        ),
-        name='warp_mask_to_nlin6',
-    )
-    workflow.connect([
-        (inputnode, warp_mask_to_nlin6, [('mask', 'input_image')]),
-        (merge_xfms, warp_mask_to_nlin6, [('out', 'transforms')]),
-        (select_MNI6_tpl, warp_mask_to_nlin6, [('brain_mask', 'reference_image')]),
-    ])  # fmt:skip
-
     # Calculate FC inflation for each BOLD type
     bold_types = ['preprocessed', 'denoised']
     for i_type, bold_type in enumerate(bold_types):
-        # Warp BOLD image to MNI152NLin6Asym
-        warp_bold_to_nlin6 = pe.Node(
-            ApplyTransforms(
-                input_image_type=3,
-                interpolation='LanczosWindowedSinc',
-                args='--verbose',
-            ),
-            name=f'warp_{bold_type}_to_nlin6',
-        )
-        workflow.connect([
-            (inputnode, warp_bold_to_nlin6, [(f'{bold_type}_bold', 'input_image')]),
-            (merge_xfms, warp_bold_to_nlin6, [('out', 'transforms')]),
-            (select_MNI6_tpl, warp_bold_to_nlin6, [('brain_mask', 'reference_image')]),
-        ])  # fmt:skip
-
         fc_inflation = pe.Node(
             FCInflation(),
             name=f'fc_inflation_{bold_type}',
             mem_gb=mem_gb['filesize'],
         )
         workflow.connect([
-            (warp_mask_to_nlin6, fc_inflation, [('output_image', 'mask')]),
-            (warp_bold_to_nlin6, fc_inflation, [('output_image', 'in_file')]),
+            (inputnode, fc_inflation, [
+                ('mask', 'mask'),
+                (f'{bold_type}_bold', 'in_file'),
+            ]),
             (fc_inflation, merge_fci_confounds, [('fc_inflation', f'in{i_type + 1}')]),
             (fc_inflation, merge_fci_metrics, [('metrics', f'in{i_type + 1}')]),
         ])  # fmt:skip
@@ -328,6 +270,7 @@ def init_carpetplot_wf(
     out_carpetplot
         Path of the generated SVG file
     """
+    from fmriprep.interfaces.confounds import FMRISummary
     from nipype.interfaces import utility as niu
     from nipype.pipeline import engine as pe
     from niworkflows.engine.workflows import LiterateWorkflow as Workflow
@@ -335,7 +278,6 @@ def init_carpetplot_wf(
 
     from fmripost_rapidtide.config import DEFAULT_MEMORY_MIN_GB
     from fmripost_rapidtide.interfaces.bids import DerivativesDataSink
-    from fmriprep.interfaces.confounds import FMRISummary
     from fmripost_rapidtide.interfaces.misc import ApplyTransforms
 
     inputnode = pe.Node(
