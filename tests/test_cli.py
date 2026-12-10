@@ -51,6 +51,10 @@ def test_ds006131_raw_and_deriv(tmp_path):
         '--task-id',
         'bao',
         '--force-resample',
+        # ds006185 does not include fMRIPrep's configuration, so give its default
+        # for a PEPOLAR fieldmap
+        '--fmap-jacobian',
+        'on',
         '--output-spaces',
         'func',
         'T1w',
