@@ -53,7 +53,7 @@ def init_fmripost_rapidtide_wf():
             :graph2use: orig
             :simple_form: yes
 
-            from fmripost_rapidtide.workflows.tests import mock_config
+            from fmripost_rapidtide.utils.docs import mock_config
             from fmripost_rapidtide.workflows.base import init_fmripost_rapidtide_wf
 
             with mock_config():
@@ -99,7 +99,7 @@ def init_single_subject_wf(subject_id: str):
             :graph2use: orig
             :simple_form: yes
 
-            from fmripost_rapidtide.workflows.tests import mock_config
+            from fmripost_rapidtide.utils.docs import mock_config
             from fmripost_rapidtide.workflows.base import init_single_subject_wf
 
             with mock_config():

@@ -1,9 +1,31 @@
+# emacs: -*- mode: python; py-indent-offset: 4; indent-tabs-mode: nil -*-
+# vi: set ft=python sts=4 ts=4 sw=4 et:
+#
+# Copyright 2024 The NiPreps Developers <nipreps@gmail.com>
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# We support and encourage derived works from this project, please read
+# about our expectations at
+#
+#     https://www.nipreps.org/community/licensing/
+#
 """Fixtures for the CircleCI tests."""
 
 import base64
-import importlib.resources
 import os
 import re
+from pathlib import Path
 
 import pytest
 
@@ -12,9 +34,7 @@ import pytest
 @pytest.fixture(scope='session')
 def data_dir():
     """Grab data directory."""
-    test_data = importlib.resources.files('fmripost_rapidtide.tests') / 'data'
-    with importlib.resources.as_file(test_data) as data:
-        yield data
+    return Path(__file__).resolve().parent / 'data'
 
 
 @pytest.fixture(scope='session', autouse=True)
@@ -34,17 +54,9 @@ def _fslicense(tmp_path_factory):
 
 @pytest.fixture(scope='session')
 def base_config():
-    from fmripost_rapidtide.tests.tests import mock_config
+    from fmripost_rapidtide.utils.docs import mock_config
 
     return mock_config
-
-
-@pytest.fixture(scope='session')
-def base_parser():
-    from argparse import ArgumentParser
-
-    parser = ArgumentParser(description='Test parser')
-    return parser
 
 
 @pytest.fixture(scope='session')

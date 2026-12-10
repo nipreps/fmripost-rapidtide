@@ -4,6 +4,6 @@
 import sys
 
 if __name__ == '__main__':
-    from .cli import fmripost_rapidtide
+    from .cli.run import main
 
-    sys.exit(fmripost_rapidtide())
+    sys.exit(main())

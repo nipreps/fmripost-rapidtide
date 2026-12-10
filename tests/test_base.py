@@ -1,6 +1,6 @@
 """Tests for fmripost_rapidtide.workflows."""
 
-from fmriprep.workflows.tests import mock_config
+from fmripost_rapidtide.utils.docs import mock_config
 
 from fmripost_rapidtide import config
 

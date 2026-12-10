@@ -334,8 +334,8 @@ def init_carpetplot_wf(
     from templateflow.api import get as get_template
 
     from fmripost_rapidtide.config import DEFAULT_MEMORY_MIN_GB
-    from fmripost_rapidtide.interfaces import DerivativesDataSink
-    from fmripost_rapidtide.interfaces.confounds import FMRISummary
+    from fmripost_rapidtide.interfaces.bids import DerivativesDataSink
+    from fmriprep.interfaces.confounds import FMRISummary
     from fmripost_rapidtide.interfaces.misc import ApplyTransforms
 
     inputnode = pe.Node(

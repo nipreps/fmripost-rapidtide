@@ -4,7 +4,7 @@ import pytest
 from bids.layout import BIDSLayout
 from niworkflows.utils.testing import generate_bids_skeleton
 
-from fmripost_rapidtide.tests.utils import check_expected, get_test_data_path
+from tests.utils import check_expected, get_test_data_path
 from fmripost_rapidtide.utils import bids as xbids
 
 

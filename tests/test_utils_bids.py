@@ -3,7 +3,7 @@
 import pytest
 from bids.layout import BIDSLayout, BIDSLayoutIndexer
 
-from fmripost_rapidtide.tests.utils import check_expected, get_test_data_path
+from tests.utils import check_expected, get_test_data_path
 from fmripost_rapidtide.utils import bids as xbids
 
 
