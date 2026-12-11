@@ -1,4 +1,26 @@
 #!/usr/bin/env python3
+# emacs: -*- mode: python; py-indent-offset: 4; indent-tabs-mode: nil -*-
+# vi: set ft=python sts=4 ts=4 sw=4 et:
+#
+# Copyright 2024 The NiPreps Developers <nipreps@gmail.com>
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# We support and encourage derived works from this project, please read
+# about our expectations at
+#
+#     https://www.nipreps.org/community/licensing/
+#
 """Run tests locally by calling Docker."""
 
 import argparse
@@ -13,9 +35,7 @@ def _get_parser():
     -------
     parser.parse_args() : argparse dict
     """
-    parser = argparse.ArgumentParser(
-        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
-    )
+    parser = argparse.ArgumentParser(formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     parser.add_argument(
         '-k',
         dest='test_regex',
@@ -40,7 +60,8 @@ def _get_parser():
 def run_command(command, env=None):
     """Run a given shell command with certain environment variables set.
 
-    Keep this out of the real xcp_d code so that devs don't need to install ASLPrep to run tests.
+    Keep this out of the real fmripost_rapidtide code so that devs don't need
+    to install fMRIPost-rapidtide to run tests.
     """
     merged_env = os.environ
     if env:
@@ -50,7 +71,7 @@ def run_command(command, env=None):
         command,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        shell=False,
+        shell=True,
         env=merged_env,
     )
     while True:
@@ -69,11 +90,11 @@ def run_command(command, env=None):
 def run_tests(test_regex, test_mark):
     """Run the tests."""
     local_patch = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    mounted_code = '/usr/local/miniconda/lib/python3.11/site-packages/fmripost_rapidtide'
+    mounted_code = '/usr/local/miniconda/lib/python3.13/site-packages/fmripost_rapidtide'
     run_str = 'docker run --rm -ti '
     run_str += f'-v {local_patch}:{mounted_code} '
     run_str += '--entrypoint pytest '
-    run_str += 'nipreps/fmripost_rapidtide:unstable '
+    run_str += 'nipreps/fmripost-rapidtide:unstable '
     run_str += (
         f'{mounted_code}/fmripost_rapidtide '
         f'--data_dir={mounted_code}/fmripost_rapidtide/tests/test_data '

@@ -1,7 +1,7 @@
 # emacs: -*- mode: python; py-indent-offset: 4; indent-tabs-mode: nil -*-
 # vi: set ft=python sts=4 ts=4 sw=4 et:
 #
-# Copyright 2023 The NiPreps Developers <nipreps@gmail.com>
+# Copyright 2024 The NiPreps Developers <nipreps@gmail.com>
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -34,14 +34,13 @@ a hard-limited memory-scope.
 
 def build_workflow(config_file, retval):
     """Create the Nipype Workflow that supports the whole execution graph."""
-    from pathlib import Path
 
     from fmriprep.utils.bids import check_pipeline_version
     from fmriprep.utils.misc import check_deps
     from niworkflows.utils.bids import collect_participants
-    from pkg_resources import resource_filename as pkgrf
 
     from fmripost_rapidtide import config
+    from fmripost_rapidtide.data import load as load_data
     from fmripost_rapidtide.reports.core import generate_reports
     from fmripost_rapidtide.workflows.base import init_fmripost_rapidtide_wf
 
@@ -55,7 +54,7 @@ def build_workflow(config_file, retval):
     retval['workflow'] = None
 
     banner = [f'Running fMRIPost-rapidtide version {version}']
-    notice_path = Path(pkgrf('fmripost_rapidtide', 'data/NOTICE'))
+    notice_path = load_data('NOTICE')
     if notice_path.exists():
         banner[0] += '\n'
         banner += [f'License NOTICE {"#" * 50}']
@@ -90,11 +89,12 @@ def build_workflow(config_file, retval):
     # Called with reports only
     if config.execution.reports_only:
         build_log.log(25, 'Running --reports-only on participants %s', ', '.join(subject_list))
-        retval['return_code'] = generate_reports(
+        failed_reports = generate_reports(
             subject_list=config.execution.participant_label,
             output_dir=config.execution.output_dir,
             run_uuid=config.execution.run_uuid,
         )
+        retval['return_code'] = len(failed_reports)
         return retval
 
     # Build main workflow
@@ -154,12 +154,11 @@ def build_boilerplate(config_file, workflow):
     citation_files['md'].write_text(boilerplate)
 
     if not config.execution.md_only_boilerplate and citation_files['md'].exists():
-        from pathlib import Path
         from subprocess import CalledProcessError, TimeoutExpired, check_call
 
-        from pkg_resources import resource_filename as pkgrf
+        from fmripost_rapidtide.data import load as load_data
 
-        bib_text = Path(pkgrf('fmripost_rapidtide', 'data/boilerplate.bib')).read_text()
+        bib_text = load_data.readable('boilerplate.bib').read_text()
         citation_files['bib'].write_text(
             bib_text.replace(
                 'fMRIPost-rapidtide <version>',

@@ -148,18 +148,33 @@ def init_rapidtide_map_reporting_wf(
     title: str,
     metric: str,
     cmap: str = 'viridis',
+    xlabel: str = 'Value',
+    mask_label: str = 'Fitted voxels',
+    vmax_percentile: float | None = None,
+    nonnegative: bool = False,
     name: str = 'rapidtide_map_reporting_wf',
 ):
     """Generate rapidtide map reports.
 
-    This workflow generates a histogram of values (in seconds) in the valid mask.
+    This workflow plots a map over the BOLD reference, and a histogram of its values
+    within the mask.
 
     Parameters
     ----------
-    mem_gb : :obj:`float`
-        Size of BOLD file in GB
-    omp_nthreads : :obj:`int`
-        Maximum number of threads an individual process may use
+    title : :obj:`str`
+        Name of the map
+    metric : :obj:`str`
+        ``desc`` entity of the figures
+    cmap : :obj:`str`
+        Colormap of the map
+    xlabel : :obj:`str`
+        What the map's values are, with their units, for the histogram's axis
+    mask_label : :obj:`str`
+        What the voxels in the mask are, for the histogram's legend
+    vmax_percentile : :obj:`float` or None
+        If given, limit the map's color scale to this percentile of its absolute values
+    nonnegative : :obj:`bool`
+        The map cannot be negative, so its color scale starts at zero
     name : :obj:`str`
         Name of workflow (default: ``rapidtide_map_reporting_wf``)
 
@@ -172,10 +187,9 @@ def init_rapidtide_map_reporting_wf(
     boldref
         reference BOLD file to use as underlay
     """
-    from fmriprep.interfaces.reports import LabeledHistogram
     from nipype.pipeline import engine as pe
 
-    from fmripost_rapidtide.interfaces.reportlets import StatisticalMapRPT
+    from fmripost_rapidtide.interfaces.reportlets import HistogramRPT, StatisticalMapRPT
 
     workflow = pe.Workflow(name=name)
 
@@ -185,17 +199,22 @@ def init_rapidtide_map_reporting_wf(
     )
 
     histogram = pe.Node(
-        LabeledHistogram(mapping={1: 'Gray matter'}, xlabel='T2* (s)'), name='histogram'
+        HistogramRPT(label=mask_label, xlabel=xlabel),
+        name='histogram',
     )
     workflow.connect([
         (inputnode, histogram, [
             ('in_file', 'in_file'),
-            ('mask', 'label_file'),
+            ('mask', 'mask'),
         ]),
     ])  # fmt:skip
 
     comparison_plot = pe.Node(
-        StatisticalMapRPT(cmap=cmap),
+        StatisticalMapRPT(
+            cmap=cmap,
+            nonnegative=nonnegative,
+            **({'vmax_percentile': vmax_percentile} if vmax_percentile else {}),
+        ),
         name='comparison_plot',
         mem_gb=0.1,
     )

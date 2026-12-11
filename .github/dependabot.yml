@@ -8,11 +8,6 @@ updates:
       actions-infrastructure:
         patterns:
           - 'actions/*'
-  - package-ecosystem: 'pip'
-    directory: '/services/datalad'
-    schedule:
-      interval: 'monthly'
-    groups:
-      pipenv:
+      docker:
         patterns:
-          - '*'
+          - 'docker/*'

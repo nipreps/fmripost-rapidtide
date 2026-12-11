@@ -1,7 +1,7 @@
 # emacs: -*- mode: python; py-indent-offset: 4; indent-tabs-mode: nil -*-
 # vi: set ft=python sts=4 ts=4 sw=4 et:
 #
-# Copyright 2023 The NiPreps Developers <nipreps@gmail.com>
+# Copyright 2024 The NiPreps Developers <nipreps@gmail.com>
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -128,13 +128,13 @@ if not any(
         os.getenv('FMRIPREP_DEV', '0').lower() in ('1', 'on', 'true', 'y', 'yes'),
     )
 ):
-    from ._warnings import logging
+    from fmriprep._warnings import logging
 
     os.environ['PYTHONWARNINGS'] = 'ignore'
 elif os.getenv('FMRIPREP_WARNINGS', '0').lower() in ('1', 'on', 'true', 'y', 'yes'):
     # allow disabling warnings on development versions
     # https://github.com/nipreps/fmripost_rapidtide/pull/2080#discussion_r409118765
-    from ._warnings import logging
+    from fmriprep._warnings import logging
 else:
     import logging
 
@@ -149,7 +149,7 @@ if not _disable_et:
     # Just get so analytics track one hit
     from contextlib import suppress
 
-    from requests import ConnectionError, ReadTimeout  # noqa:A004
+    from requests import ConnectionError, ReadTimeout  # noqa: A004
     from requests import get as _get_url
 
     with suppress((ConnectionError, ReadTimeout)):
@@ -207,6 +207,48 @@ except Exception:  # noqa: S110, BLE001
 # Debug modes are names that influence the exposure of internal details to
 # the user, either through additional derivatives or increased verbosity
 DEBUG_MODES = ('compcor', 'fieldmaps', 'pdb')
+
+
+def _serialize_query(value):
+    """Write a PyBIDS ``Query`` as its ``repr`` (e.g., ``'<Query.NONE: 1>'``) for TOML.
+
+    Lists are processed element-wise, and every other value is returned unchanged.
+    A list may then mix types (e.g., ``[1, Query.ANY]`` becomes
+    ``[1, '<Query.REQUIRED: 2>']``, as ``ANY`` is an alias of ``REQUIRED``),
+    which TOML 1.0 allows, so :func:`load` reads ``config.toml`` with :mod:`tomllib`.
+    """
+    from bids.layout import Query
+
+    if isinstance(value, list | tuple):
+        return [_serialize_query(val) for val in value]
+
+    if isinstance(value, Query):
+        return repr(value)
+
+    return value
+
+
+def _unserialize_query(value):
+    """Restore a PyBIDS ``Query`` written to ``config.toml``.
+
+    TOML has no enum type, so a ``Query`` in ``execution.bids_filters`` is written as
+    its ``repr`` (e.g., ``'<Query.NONE: 1>'``). Only strings of exactly that form are
+    converted; every other value (strings, numbers, booleans, ``None``, ``Query``
+    members) is returned unchanged, and lists are processed element-wise.
+    """
+    import re
+
+    from bids.layout import Query
+
+    if isinstance(value, list | tuple):
+        return [_unserialize_query(val) for val in value]
+
+    if isinstance(value, str):
+        match = re.fullmatch(r'<Query\.([A-Z_]+): -?\d+>', value)
+        if match and match.group(1) in Query.__members__:
+            return Query[match.group(1)]
+
+    return value
 
 
 class _Config:
@@ -458,6 +500,17 @@ class execution(_Config):
     )
 
     @classmethod
+    def get(cls):
+        """Return defined settings, with PyBIDS ``Query`` filter values serialized."""
+        out = super().get()
+        if out.get('bids_filters'):
+            out['bids_filters'] = {
+                entity: _serialize_query(values) for entity, values in out['bids_filters'].items()
+            }
+
+        return out
+
+    @classmethod
     def init(cls):
         """Create a new BIDS Layout accessible with :attr:`~execution.layout`."""
         if cls.fs_license_file and Path(cls.fs_license_file).is_file():
@@ -495,26 +548,13 @@ class execution(_Config):
             cls.bids_database_dir = _db_path
         cls.layout = cls._layout
         if cls.bids_filters:
-            from bids.layout import Query
-
-            def _process_value(value):
-                """Convert string with "Query" in it to Query object."""
-                if isinstance(value, list):
-                    return [_process_value(val) for val in value]
-                else:
-                    return (
-                        getattr(Query, value[7:-4])
-                        if not isinstance(value, Query) and 'Query' in value
-                        else value
-                    )
-
             # unserialize pybids Query enum values
-            for acq, filters in cls.bids_filters.items():
-                for k, v in filters.items():
-                    cls.bids_filters[acq][k] = _process_value(v)
+            cls.bids_filters = {
+                entity: _unserialize_query(values) for entity, values in cls.bids_filters.items()
+            }
 
         dataset_links = {
-            'raw': cls.bids_dir,
+            'input': cls.bids_dir,
             'templateflow': Path(TF_LAYOUT.root),
         }
         for deriv_name, deriv_path in cls.derivatives.items():
@@ -609,12 +649,24 @@ class workflow(_Config):
     """Attempt to detect and remove respiratory signal that strays into the LFO band."""
     err_on_warn = False
     """Cast Rapidtide warnings to errors."""
-    cifti_output = None
-    """Generate HCP Grayordinates, accepts either ``'91k'`` (default) or ``'170k'``."""
-    dummy_scans = None
-    """Set a number of initial scans to be considered nonsteady states."""
     average_over_runs = False
     """Whether to average lag maps over runs or not. Disabled until it works."""
+    force_resample = False
+    """Generate the BOLD series rapidtide runs on from the raw BOLD series, even if
+    fMRIPrep wrote it."""
+    fmriprep_stc = 'auto'
+    """Whether fMRIPrep slice-timing corrected the data: ``auto`` (read fMRIPrep's
+    records), ``on`` or ``off``."""
+    fmap_jacobian = 'auto'
+    """Whether fMRIPrep modulated fieldmap correction by the Jacobian: ``auto`` (read
+    fMRIPrep's records), ``on`` or ``off``."""
+    dummy_scans = None
+    """Set a number of initial scans to be considered nonsteady states."""
+    slice_time_ref = 0.5
+    """The time of the reference slice to correct BOLD values to, as a fraction
+    acquisition time. 0 indicates the start, 0.5 the midpoint, and 1 the end
+    of acquisition. The alias `start` corresponds to 0, and `middle` to 0.5.
+    The default value is 0.5."""
 
 
 class loggers:
@@ -736,7 +788,9 @@ def load(filename, skip=None, init=True):
     init : `bool` or :py:class:`~collections.abc.Container`
         Initialize all, none, or a subset of configurations.
     """
-    from toml import loads
+    # TOML 1.0 (unlike the ``toml`` package's reader) allows arrays of mixed types,
+    # such as BIDS filters mixing values and serialized ``Query`` members
+    from tomllib import loads
 
     skip = skip or {}
 
@@ -790,27 +844,20 @@ def init_spaces(checkpoint=True):
     """Initialize the :attr:`~workflow.spaces` setting."""
     from niworkflows.utils.spaces import Reference, SpatialReferences
 
-    spaces = execution.output_spaces or SpatialReferences()
-    if not isinstance(spaces, SpatialReferences):
+    # Without --output-spaces, write the denoised series in MNI152NLin6Asym at 2 mm.
+    # An empty --output-spaces (already checkpointed by OutputReferencesAction) means
+    # no denoised series are written.
+    spaces = execution.output_spaces
+    if spaces is None:
+        spaces = SpatialReferences([Reference('MNI152NLin6Asym', {'res': '2'})])
+    elif not isinstance(spaces, SpatialReferences):
         spaces = SpatialReferences(
-            [ref for s in spaces.split(' ') for ref in Reference.from_string(s)]
+            [ref for s in spaces.split(' ') if s for ref in Reference.from_string(s)]
         )
 
+    # The cached references are the output spaces (see workflows.base.get_output_spaces)
     if checkpoint and not spaces.is_cached():
         spaces.checkpoint()
-
-    # Add the default standard space if not already present (required by several sub-workflows)
-    if 'MNI152NLin6Asym' not in spaces.get_spaces(nonstandard=False, dim=(3,)):
-        spaces.add(Reference('MNI152NLin6Asym', {}))
-
-    # Ensure user-defined spatial references for outputs are correctly parsed.
-    # Certain options require normalization to a space not explicitly defined by users.
-    # These spaces will not be included in the final outputs.
-    cifti_output = workflow.cifti_output
-    if cifti_output:
-        # CIFTI grayordinates to corresponding FSL-MNI resolutions.
-        vol_res = '2' if cifti_output == '91k' else '1'
-        spaces.add(Reference('MNI152NLin6Asym', {'res': vol_res}))
 
     # Make the SpatialReferences object available
     workflow.spaces = spaces

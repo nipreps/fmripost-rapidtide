@@ -186,7 +186,8 @@ class _RapidtideInputSpec(CommandLineInputSpec):
         maxlen=2,
     )
     fixdelay = traits.Float(
-        argstr='--fixdelay %f',
+        argstr='--initialdelay %f --nodelayfit',
+        desc='Fix the delay of every voxel to this value, in seconds, instead of fitting it.',
         mandatory=False,
     )
     searchrange = traits.List(
@@ -234,7 +235,7 @@ class _RapidtideInputSpec(CommandLineInputSpec):
     )
     glmsourcefile = File(
         exists=True,
-        argstr='--glmsourcefile %s',
+        argstr='--denoisesourcefile %s',
         mandatory=False,
     )
     regressderivs = traits.Int(
@@ -333,13 +334,32 @@ class _RapidtideOutputSpec(TraitedSpec):
         desc='Correlation width map sidecar file (usually called XXX_desc-maxwidth_map.json)',
     )
     maskfile = File(exists=True, desc='Mask file (usually called XXX_desc-corrfit_mask.nii.gz)')
+    initialregressor = File(
+        exists=True, desc='Initial probe regressor, before and after filtering'
+    )
+    initialregressor_json = File(exists=True, desc='Initial probe regressor metadata')
+    passregressors = File(exists=True, desc='Probe regressor in each pass')
+    passregressors_json = File(exists=True, desc='Probe regressor in each pass, metadata')
+    movingregressor = File(exists=True, desc='Probe regressor in each pass, at each volume')
+    refinedmovingregressor = File(
+        exists=True,
+        desc='Refined probe regressor after each pass, at each volume',
+    )
+    regionalprefilter = File(
+        exists=True,
+        desc='Mean band-pass filtered signal in each tissue, before denoising',
+    )
+    # The sidecars must be outputs too, or nipype deletes them as unused
+    movingregressor_json = File(exists=True, desc='movingregressor sidecar')
+    refinedmovingregressor_json = File(exists=True, desc='refinedmovingregressor sidecar')
+    regionalprefilter_json = File(exists=True, desc='regionalprefilter sidecar')
     runoptions = File(exists=True, desc='Run options json (XXX_desc-runoptions_info.json)')
 
 
 class Rapidtide(CommandLine):
     """Run the rapidtide command-line interface."""
 
-    _cmd = 'rapidtide --noprogressbar --spcalculation --noglm'
+    _cmd = 'rapidtide --noprogressbar --spcalculation --nodenoise'
     input_spec = _RapidtideInputSpec
     output_spec = _RapidtideOutputSpec
 
@@ -359,6 +379,20 @@ class Rapidtide(CommandLine):
         outputs['correlationwidthmap'] = f'{prefix}_desc-maxwidth_map.nii.gz'
         outputs['correlationwidthmap_json'] = f'{prefix}_desc-maxwidth_map.json'
         outputs['maskfile'] = f'{prefix}_desc-corrfit_mask.nii.gz'
+        outputs['initialregressor'] = f'{prefix}_desc-initialmovingregressor_timeseries.tsv.gz'
+        outputs['initialregressor_json'] = f'{prefix}_desc-initialmovingregressor_timeseries.json'
+        outputs['passregressors'] = f'{prefix}_desc-oversampledmovingregressor_timeseries.tsv.gz'
+        outputs['passregressors_json'] = (
+            f'{prefix}_desc-oversampledmovingregressor_timeseries.json'
+        )
+        # Per-volume time series, for the confounds file (each has a JSON sidecar)
+        for output, desc in (
+            ('movingregressor', 'movingregressor'),
+            ('refinedmovingregressor', 'refinedmovingregressor'),
+            ('regionalprefilter', 'regionalprefilter'),
+        ):
+            outputs[output] = f'{prefix}_desc-{desc}_timeseries.tsv.gz'
+            outputs[f'{output}_json'] = f'{prefix}_desc-{desc}_timeseries.json'
         outputs['runoptions'] = f'{prefix}_desc-runoptions_info.json'
         outputs['prefix'] = self.inputs.prefix
         outputs['rapidtide_dir'] = os.getcwd()
@@ -523,6 +557,19 @@ class _RetroRegressOutputSpec(TraitedSpec):
     denoised_json = File(exists=True, desc='Denoised time series metadata')
     variancechange = File(exists=True, desc='Variance change map')
     variancechange_json = File(exists=True, desc='Variance change map metadata')
+    r2map = File(exists=True, desc='Variance explained by the sLFO regressors (R squared)')
+    r2map_json = File(exists=True, desc='R squared map metadata')
+    regionalpostfilter = File(
+        exists=True,
+        desc='Mean band-pass filtered signal in each tissue, after denoising',
+    )
+    noiseremoved = File(
+        exists=True,
+        desc='Variance, across voxels, of the signal removed at each volume',
+    )
+    # The sidecars must be outputs too, or nipype deletes them as unused
+    regionalpostfilter_json = File(exists=True, desc='regionalpostfilter sidecar')
+    noiseremoved_json = File(exists=True, desc='noiseremoved sidecar')
 
 
 class RetroRegress(CommandLine):
@@ -545,5 +592,23 @@ class RetroRegress(CommandLine):
         )
         outputs['variancechange_json'] = os.path.join(
             out_dir, f'{prefix}_desc-lfofilterInbandVarianceChange_map.json'
+        )
+        outputs['r2map'] = os.path.join(out_dir, f'{prefix}_desc-lfofilterR2_map.nii.gz')
+        outputs['r2map_json'] = os.path.join(out_dir, f'{prefix}_desc-lfofilterR2_map.json')
+        outputs['regionalpostfilter'] = os.path.join(
+            out_dir,
+            f'{prefix}_desc-regionalpostfilter_timeseries.tsv.gz',
+        )
+        outputs['noiseremoved'] = os.path.join(
+            out_dir,
+            f'{prefix}_desc-lfofilterNoiseRemoved_timeseries.tsv.gz',
+        )
+        outputs['regionalpostfilter_json'] = os.path.join(
+            out_dir,
+            f'{prefix}_desc-regionalpostfilter_timeseries.json',
+        )
+        outputs['noiseremoved_json'] = os.path.join(
+            out_dir,
+            f'{prefix}_desc-lfofilterNoiseRemoved_timeseries.json',
         )
         return outputs

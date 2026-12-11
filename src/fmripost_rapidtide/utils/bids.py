@@ -1,16 +1,33 @@
+# emacs: -*- mode: python; py-indent-offset: 4; indent-tabs-mode: nil -*-
+# vi: set ft=python sts=4 ts=4 sw=4 et:
+#
+# Copyright 2024 The NiPreps Developers <nipreps@gmail.com>
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# We support and encourage derived works from this project, please read
+# about our expectations at
+#
+#     https://www.nipreps.org/community/licensing/
+#
 """Utilities to handle BIDS inputs."""
 
 from __future__ import annotations
 
 import json
-from collections import defaultdict
 from pathlib import Path
 
-from bids.layout import BIDSLayout, Query
 from bids.utils import listify
-from niworkflows.utils.spaces import SpatialReferences
-
-from fmripost_rapidtide.data import load as load_data
 
 
 def extract_entities(file_list: str | list[str]) -> dict:
@@ -56,217 +73,6 @@ def extract_entities(file_list: str | list[str]) -> dict:
     return {k: _unique(v) for k, v in entities.items()}
 
 
-def collect_derivatives(
-    raw_dataset: Path | BIDSLayout | None,
-    derivatives_dataset: Path | BIDSLayout | None,
-    entities: dict | None,
-    fieldmap_id: str | None,
-    spec: dict | None = None,
-    patterns: list[str] | None = None,
-    allow_multiple: bool = False,
-    spaces: SpatialReferences | None = None,
-) -> dict:
-    """Gather existing derivatives and compose a cache.
-
-    TODO: Ingress 'spaces' and search for BOLD+mask in the spaces *or* xfms.
-
-    Parameters
-    ----------
-    raw_dataset : Path | BIDSLayout | None
-        Path to the raw dataset or a BIDSLayout instance.
-    derivatives_dataset : Path | BIDSLayout
-        Path to the derivatives dataset or a BIDSLayout instance.
-    entities : dict
-        Dictionary of entities to use for filtering.
-    fieldmap_id : str | None
-        Fieldmap ID to use for filtering.
-    spec : dict | None
-        Specification dictionary.
-    patterns : list[str] | None
-        List of patterns to use for filtering.
-    allow_multiple : bool
-        Allow multiple files to be returned for a given query.
-    spaces : SpatialReferences | None
-        Spatial references to select for.
-
-    Returns
-    -------
-    derivs_cache : dict
-        Dictionary with keys corresponding to the derivatives and values
-        corresponding to the file paths.
-    """
-    if not entities:
-        entities = {}
-
-    if spec is None or patterns is None:
-        _spec = json.loads(load_data.readable('io_spec.json').read_text())
-
-        if spec is None:
-            spec = _spec['queries']
-
-        if patterns is None:
-            patterns = _spec['patterns']
-
-    # Search for derivatives data
-    derivs_cache = defaultdict(list, {})
-    if derivatives_dataset is not None:
-        layout = derivatives_dataset
-        if isinstance(layout, Path):
-            layout = BIDSLayout(
-                layout,
-                config=['bids', 'derivatives'],
-                validate=False,
-            )
-
-        for k, q in spec['derivatives'].items():
-            if k.startswith('anat'):
-                # Allow anatomical derivatives at session level or subject level
-                query = {
-                    **{'subject': entities['subject'], 'session': [entities.get('session'), None]},
-                    **q,
-                }
-            else:
-                # Combine entities with query. Query values override file entities.
-                query = {**entities, **q}
-
-            item = layout.get(return_type='filename', **query)
-            if k.startswith('anat') and not item:
-                # If the anatomical derivative is not found, try to find it
-                # across sessions
-                query = {**{'subject': entities['subject'], 'session': [Query.ANY]}, **q}
-                item = layout.get(return_type='filename', **query)
-
-            if not item:
-                derivs_cache[k] = None
-            elif not allow_multiple and len(item) > 1 and k.startswith('anat'):
-                # Raise an error if multiple derivatives are found from different sessions
-                item_sessions = [layout.get_file(f).entities['session'] for f in item]
-                if len(set(item_sessions)) > 1:
-                    raise ValueError(f'Multiple anatomical derivatives found for {k}: {item}')
-
-                # Anatomical derivatives are allowed to have multiple files (e.g., T1w and T2w)
-                # but we just grab the first one
-                derivs_cache[k] = item[0]
-            elif not allow_multiple and len(item) > 1:
-                raise ValueError(f'Multiple files found for {k}: {item}')
-            elif allow_multiple and k == 'bold_native':
-                # Multiple bold_native files are allowed
-                derivs_cache[k] = item
-            else:
-                derivs_cache[k] = item[0] if len(item) == 1 else item
-
-        for k, q in spec['transforms'].items():
-            if k.startswith('anat'):
-                # Allow anatomical derivatives at session level or subject level
-                query = {
-                    **{'subject': entities['subject'], 'session': [entities.get('session'), None]},
-                    **q,
-                }
-            else:
-                # Combine entities with query. Query values override file entities.
-                query = {**entities, **q}
-
-            if k == 'boldref2fmap':
-                query['to'] = fieldmap_id
-            elif k == 'anat2outputspaces':
-                # Skip this transform for now
-                continue
-
-            item = layout.get(return_type='filename', **query)
-
-            if not item:
-                derivs_cache[k] = None
-            elif not allow_multiple and len(item) > 1 and k.startswith('anat'):
-                # Anatomical derivatives are allowed to have multiple files (e.g., T1w and T2w)
-                # but we just grab the first one
-                derivs_cache[k] = item[0]
-            elif not allow_multiple and len(item) > 1:
-                raise ValueError(f'Multiple files found for {k}: {item}')
-            else:
-                derivs_cache[k] = item[0] if len(item) == 1 else item
-
-    # Search for requested output spaces
-    if spaces is not None:
-        # Put the output-space files/transforms in lists so they can be parallelized with
-        # template_iterator_wf.
-        spaces_found, bold_outputspaces, bold_mask_outputspaces = [], [], []
-        for space in spaces.references:
-            # First try to find processed BOLD+mask files in the requested space
-            bold_query = {**entities, **spec['derivatives']['bold_native']}
-            bold_query['space'] = space.space
-            bold_query = {**bold_query, **space.spec}
-            bold_item = layout.get(return_type='filename', **bold_query)
-            bold_outputspaces.append(bold_item[0] if bold_item else None)
-
-            mask_query = {**entities, **spec['derivatives']['bold_native']}
-            mask_query['space'] = space.space
-            mask_query = {**mask_query, **space.spec}
-            mask_item = layout.get(return_type='filename', **mask_query)
-            bold_mask_outputspaces.append(mask_item[0] if mask_item else None)
-
-            spaces_found.append(bool(bold_item) and bool(mask_item))
-
-        if all(spaces_found):
-            derivs_cache['bold_outputspaces'] = bold_outputspaces
-            derivs_cache['bold_mask_outputspaces'] = bold_mask_outputspaces
-        else:
-            # The requested spaces were not found, try to find transforms
-            print(
-                'Not all requested output spaces were found. '
-                'We will try to find transforms to these spaces and apply them to the BOLD data.',
-                flush=True,
-            )
-
-        spaces_found, anat2outputspaces = [], []
-        for space in spaces.references:
-            # First try to find processed BOLD+mask files in the requested space
-            anat2space_query = {
-                **{'subject': entities['subject'], 'session': [entities.get('session'), None]},
-                **spec['transforms']['anat2outputspaces'],
-            }
-            anat2space_query['to'] = space.space
-            item = layout.get(return_type='filename', **anat2space_query)
-            anat2outputspaces.append(item[0] if item else None)
-            spaces_found.append(bool(item))
-
-        if all(spaces_found):
-            derivs_cache['anat2outputspaces'] = anat2outputspaces
-        else:
-            missing_spaces = ', '.join(
-                [s.space for s, found in zip(spaces.references, spaces_found) if not found]
-            )
-            raise ValueError(
-                f'Transforms to the following requested spaces not found: {missing_spaces}.\n'
-                f'Example query: {anat2space_query}'
-            )
-
-        derivs_cache['anat2outputspaces_templates'] = [
-            space.fullname for space in spaces.references
-        ]
-
-    # Search for raw BOLD data (still look for it even if derivatives are present)
-    if raw_dataset is not None:
-        if isinstance(raw_dataset, Path):
-            raw_layout = BIDSLayout(raw_dataset, config=['bids'], validate=False)
-        else:
-            raw_layout = raw_dataset
-
-        for k, q in spec['raw'].items():
-            # Combine entities with query. Query values override file entities.
-            query = {**entities, **q}
-            item = raw_layout.get(return_type='filename', **query)
-            if not item:
-                derivs_cache[k] = None
-            elif not allow_multiple and len(item) > 1:
-                raise ValueError(f'Multiple files found for {k}: {item}')
-            elif allow_multiple and k == 'bold_raw':
-                derivs_cache[k] = item
-            else:
-                derivs_cache[k] = item[0] if len(item) == 1 else item
-
-    return derivs_cache
-
-
 def write_bidsignore(deriv_dir):
     bids_ignore = (
         '*.html',
@@ -285,61 +91,103 @@ def write_bidsignore(deriv_dir):
     ignore_file.write_text('\n'.join(bids_ignore) + '\n')
 
 
-def write_derivative_description(bids_dir, deriv_dir, dataset_links=None):
+def write_derivative_description(input_dir, output_dir, dataset_links=None):
+    """Write dataset_description.json file for derivatives.
+
+    Parameters
+    ----------
+    input_dir : :obj:`str`
+        Path to the primary input dataset being ingested.
+        This may be a raw BIDS dataset (in the case of raw+derivatives workflows)
+        or a preprocessing derivatives dataset (in the case of derivatives-only workflows).
+    output_dir : :obj:`str`
+        Path to the output xcp-d dataset.
+    dataset_links : :obj:`dict`, optional
+        Dictionary of dataset links to include in the dataset description.
+    """
+    import json
     import os
+
+    from packaging.version import Version
 
     from fmripost_rapidtide import __version__
 
     DOWNLOAD_URL = f'https://github.com/nipreps/fmripost_rapidtide/archive/{__version__}.tar.gz'
 
-    bids_dir = Path(bids_dir)
-    deriv_dir = Path(deriv_dir)
-    desc = {
-        'Name': 'fMRIPost-rapidtide- Rapidtide Postprocessing Outputs',
-        'BIDSVersion': '1.9.0dev',
-        'DatasetType': 'derivative',
-        'GeneratedBy': [
-            {
-                'Name': 'fMRIPost-rapidtide',
-                'Version': __version__,
-                'CodeURL': DOWNLOAD_URL,
-            }
-        ],
-        'HowToAcknowledge': 'Please cite fMRIPost-rapidtide when using these results.',
-    }
+    input_dir = Path(input_dir)
+    output_dir = Path(output_dir)
+
+    orig_dset_description = os.path.join(input_dir, 'dataset_description.json')
+    if not os.path.isfile(orig_dset_description):
+        raise FileNotFoundError(f'Dataset description does not exist: {orig_dset_description}')
+
+    with open(orig_dset_description) as fobj:
+        desc = json.load(fobj)
+
+    # Update dataset description
+    desc['Name'] = 'fMRIPost-rapidtide Postprocessing Outputs'
+    desc['BIDSVersion'] = '1.9.0dev'
+    desc['DatasetType'] = 'derivative'
+    desc['HowToAcknowledge'] = 'Include the generated boilerplate in the methods section.'
+
+    # Start with GeneratedBy from the primary input dataset's dataset_description.json
+    desc['GeneratedBy'] = desc.get('GeneratedBy', [])
+
+    # Add GeneratedBy from derivatives' dataset_description.jsons
+    dataset_links = dict(dataset_links or {})
+    for name, link in dataset_links.items():
+        if name not in ('templateflow', 'input'):
+            dataset_desc = Path(link) / 'dataset_description.json'
+            if dataset_desc.is_file():
+                with open(dataset_desc) as fobj:
+                    dataset_desc_dict = json.load(fobj)
+
+                if 'GeneratedBy' in dataset_desc_dict:
+                    desc['GeneratedBy'].insert(0, dataset_desc_dict['GeneratedBy'][0])
+
+    # Add GeneratedBy from fMRIPost-rapidtide
+    desc['GeneratedBy'].insert(
+        0,
+        {
+            'Name': 'fMRIPost-rapidtide',
+            'Version': __version__,
+            'CodeURL': DOWNLOAD_URL,
+        },
+    )
 
     # Keys that can only be set by environment
-    if 'FMRIPOST_Rapidtide_DOCKER_TAG' in os.environ:
+    if 'FMRIPOST_RAPIDTIDE_DOCKER_TAG' in os.environ:
         desc['GeneratedBy'][0]['Container'] = {
             'Type': 'docker',
-            'Tag': f'nipreps/fmriprep:{os.environ["FMRIPOST_Rapidtide__DOCKER_TAG"]}',
+            'Tag': f'nipreps/fmripost_rapidtide:{os.environ["FMRIPOST_RAPIDTIDE_DOCKER_TAG"]}',
         }
-    if 'FMRIPOST_Rapidtide__SINGULARITY_URL' in os.environ:
+
+    if 'FMRIPOST_RAPIDTIDE_SINGULARITY_URL' in os.environ:
         desc['GeneratedBy'][0]['Container'] = {
             'Type': 'singularity',
-            'URI': os.getenv('FMRIPOST_Rapidtide__SINGULARITY_URL'),
+            'URI': os.getenv('FMRIPOST_RAPIDTIDE_SINGULARITY_URL'),
         }
 
-    # Keys deriving from source dataset
-    orig_desc = {}
-    fname = bids_dir / 'dataset_description.json'
-    if fname.exists():
-        orig_desc = json.loads(fname.read_text())
-
-    if 'DatasetDOI' in orig_desc:
-        desc['SourceDatasets'] = [
-            {'URL': f'https://doi.org/{orig_desc["DatasetDOI"]}', 'DOI': orig_desc['DatasetDOI']}
-        ]
-    if 'License' in orig_desc:
-        desc['License'] = orig_desc['License']
+    # Replace local templateflow path with URL
+    dataset_links = dataset_links.copy()
+    dataset_links['templateflow'] = 'https://github.com/templateflow/templateflow'
 
     # Add DatasetLinks
-    if dataset_links:
-        desc['DatasetLinks'] = {k: str(v) for k, v in dataset_links.items()}
-        if 'templateflow' in dataset_links:
-            desc['DatasetLinks']['templateflow'] = 'https://github.com/templateflow/templateflow'
+    desc['DatasetLinks'] = desc.get('DatasetLinks', {})
+    for k, v in dataset_links.items():
+        if k in desc['DatasetLinks'].keys() and str(desc['DatasetLinks'][k]) != str(v):
+            print(f'"{k}" is already a dataset link. Overwriting.')
 
-    Path.write_text(deriv_dir / 'dataset_description.json', json.dumps(desc, indent=4))
+        desc['DatasetLinks'][k] = str(v)
+
+    out_desc = Path(output_dir / 'dataset_description.json')
+    if out_desc.is_file():
+        old_desc = json.loads(out_desc.read_text())
+        old_version = old_desc['GeneratedBy'][0]['Version']
+        if Version(__version__).public != Version(old_version).public:
+            print(f'Previous output generated by version {old_version} found.')
+    else:
+        out_desc.write_text(json.dumps(desc, indent=4))
 
 
 def validate_input_dir(exec_env, bids_dir, participant_label, need_T1w=True):

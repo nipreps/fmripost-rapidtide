@@ -24,6 +24,7 @@
 Calculate BOLD confounds
 ^^^^^^^^^^^^^^^^^^^^^^^^
 
+.. autofunction:: init_denoising_confounds_wf
 .. autofunction:: init_carpetplot_wf
 
 """
@@ -31,35 +32,40 @@ Calculate BOLD confounds
 
 def init_denoising_confounds_wf(
     bold_file: str,
-    mem_gb: float,
+    mem_gb: dict,
+    repetition_time: float | None = None,
     name: str = 'denoising_confounds_wf',
 ):
     """Calculate rapidtide-related confounds.
 
+    The FC inflation confounds are computed in MNI152NLin6Asym, 2 mm, from the
+    preprocessed and the denoised BOLD series, both resampled to that space.
+
     Parameters
     ----------
     bold_file : str
-    mem_gb : float
+    mem_gb : dict
+    repetition_time : float, optional
+        Repetition time, in seconds. Read from the BOLD series if not given.
     name : str, optional
         Default is 'denoising_confounds_wf'.
 
     Inputs
     ------
     preprocessed_bold
+        Preprocessed BOLD series in MNI152NLin6Asym, 2 mm.
     denoised_bold
+        Denoised BOLD series in MNI152NLin6Asym, 2 mm.
     mask
+        Brain mask in MNI152NLin6Asym, 2 mm.
     """
     from nipype.interfaces import utility as niu
     from nipype.pipeline import engine as pe
     from niworkflows.engine.workflows import LiterateWorkflow as Workflow
-    from niworkflows.interfaces.utility import KeySelect
-    from niworkflows.utils.spaces import Reference
-    from smriprep.interfaces.templateflow import TemplateFlowSelect
 
     from fmripost_rapidtide.config import DEFAULT_MEMORY_MIN_GB
     from fmripost_rapidtide.interfaces.bids import DerivativesDataSink
     from fmripost_rapidtide.interfaces.confounds import FCInflation
-    from fmripost_rapidtide.interfaces.misc import ApplyTransforms
     from fmripost_rapidtide.interfaces.reportlets import FCInflationPlotRPT
 
     workflow = Workflow(name=name)
@@ -70,42 +76,10 @@ def init_denoising_confounds_wf(
                 'preprocessed_bold',
                 'denoised_bold',
                 'mask',
-                # Transforms
-                'boldref2anat',
-                'anat2outputspaces',
-                'templates',
             ],
         ),
         name='inputnode',
     )
-
-    # Warp preprocessed and denoised BOLD data to MNI152NLin6Asym-2mm
-    ref = Reference('MNI152NLin6Asym', {'res': 2})
-    select_MNI6_xfm = pe.Node(
-        KeySelect(fields=['anat2outputspaces'], key=ref.fullname),
-        name='select_MNI6',
-        run_without_submitting=True,
-    )
-    select_MNI6_tpl = pe.Node(
-        TemplateFlowSelect(template=ref.fullname, resolution=ref.spec['res']),
-        name='select_MNI6_tpl',
-        run_without_submitting=True,
-    )
-    workflow.connect([
-        (inputnode, select_MNI6_xfm, [
-            ('anat2outputspaces', 'anat2outputspaces'),
-            ('templates', 'keys'),
-        ]),
-    ])  # fmt:skip
-
-    merge_xfms = pe.Node(
-        niu.Merge(2),
-        name='merge_xfms',
-    )
-    workflow.connect([
-        (inputnode, merge_xfms, [('boldref2anat', 'in2')]),
-        (select_MNI6_xfm, merge_xfms, [('anat2outputspaces', 'in1')]),
-    ])  # fmt:skip
 
     # Prepare to merge FC inflation results
     merge_fci_confounds = pe.Node(
@@ -119,47 +93,19 @@ def init_denoising_confounds_wf(
         run_without_submitting=True,
     )
 
-    # Warp mask from boldref to MNI152NLin6Asym
-    warp_mask_to_nlin6 = pe.Node(
-        ApplyTransforms(
-            dimension=3,
-            interpolation='GenericLabel',
-            args='--verbose',
-        ),
-        name='warp_mask_to_nlin6',
-    )
-    workflow.connect([
-        (inputnode, warp_mask_to_nlin6, [('mask', 'input_image')]),
-        (merge_xfms, warp_mask_to_nlin6, [('out', 'transforms')]),
-        (select_MNI6_tpl, warp_mask_to_nlin6, [('brain_mask', 'reference_image')]),
-    ])  # fmt:skip
-
     # Calculate FC inflation for each BOLD type
     bold_types = ['preprocessed', 'denoised']
     for i_type, bold_type in enumerate(bold_types):
-        # Warp BOLD image to MNI152NLin6Asym
-        warp_bold_to_nlin6 = pe.Node(
-            ApplyTransforms(
-                input_image_type=3,
-                interpolation='LanczosWindowedSinc',
-                args='--verbose',
-            ),
-            name=f'warp_{bold_type}_to_nlin6',
-        )
-        workflow.connect([
-            (inputnode, warp_bold_to_nlin6, [(f'{bold_type}_bold', 'input_image')]),
-            (merge_xfms, warp_bold_to_nlin6, [('out', 'transforms')]),
-            (select_MNI6_tpl, warp_bold_to_nlin6, [('brain_mask', 'reference_image')]),
-        ])  # fmt:skip
-
         fc_inflation = pe.Node(
-            FCInflation(),
+            FCInflation(**({'TR': repetition_time} if repetition_time else {})),
             name=f'fc_inflation_{bold_type}',
             mem_gb=mem_gb['filesize'],
         )
         workflow.connect([
-            (warp_mask_to_nlin6, fc_inflation, [('output_image', 'mask')]),
-            (warp_bold_to_nlin6, fc_inflation, [('output_image', 'in_file')]),
+            (inputnode, fc_inflation, [
+                ('mask', 'mask'),
+                (f'{bold_type}_bold', 'in_file'),
+            ]),
             (fc_inflation, merge_fci_confounds, [('fc_inflation', f'in{i_type + 1}')]),
             (fc_inflation, merge_fci_metrics, [('metrics', f'in{i_type + 1}')]),
         ])  # fmt:skip
@@ -185,7 +131,7 @@ def init_denoising_confounds_wf(
             source_file=bold_file,
             dismiss_entities=('echo', 'den', 'res', 'space'),
             datatype='func',
-            desc='confounds',
+            desc='fcinflation',
             suffix='timeseries',
             extension='tsv',
         ),
@@ -200,7 +146,7 @@ def init_denoising_confounds_wf(
             source_file=bold_file,
             dismiss_entities=('echo', 'den', 'res', 'space'),
             datatype='func',
-            desc='confounds',
+            desc='fcinflation',
             suffix='metrics',
             extension='json',
         ),
@@ -212,7 +158,9 @@ def init_denoising_confounds_wf(
 
     # Generate reportlets
     plot_fcinflation = pe.Node(
-        FCInflationPlotRPT(),
+        FCInflationPlotRPT(
+            **({'repetition_time': repetition_time} if repetition_time else {}),
+        ),
         name='plot_fcinflation',
     )
     workflow.connect([(merge_fci, plot_fcinflation, [('merged_confounds', 'fcinflation_file')])])
@@ -281,13 +229,13 @@ def _merge_fci(confounds, metrics, prefixes):
 def init_carpetplot_wf(
     mem_gb: float,
     metadata: dict,
-    cifti_output: bool,
     name: str = 'bold_carpet_wf',
 ):
     """Build a workflow to generate *carpet* plots.
 
     Resamples the MNI parcellation
-    (ad-hoc parcellation derived from the Harvard-Oxford template and others).
+    (ad-hoc parcellation derived from the Harvard-Oxford template and others)
+    to MNI152NLin6Asym, onto the grid of the BOLD series.
 
     Parameters
     ----------
@@ -303,40 +251,30 @@ def init_carpetplot_wf(
     Inputs
     ------
     bold
-        BOLD image, after the prescribed corrections (STC, HMC and SDC)
-        when available.
+        BOLD image, in MNI152NLin6Asym space + 2mm resolution.
     bold_mask
-        BOLD series mask
+        BOLD series mask in same space as ``bold``.
     confounds_file
-        TSV of all aggregated confounds
-    boldref2anat_xfm
-        Affine matrix that maps the BOLD reference space into alignment with
-        the anatomical (T1w) space
-    std2anat_xfm
-        ANTs-compatible affine-and-warp transform file
-    cifti_bold
-        BOLD image in CIFTI format, to be used in place of volumetric BOLD
-    crown_mask
-        Mask of brain edge voxels
-    acompcor_mask
-        Mask of deep WM+CSF
+        fMRIPrep's confounds file.
     dummy_scans
         Number of nonsteady states to be dropped at the beginning of the timeseries.
+    desc
+        The ``desc`` entity of the figure.
 
     Outputs
     -------
     out_carpetplot
         Path of the generated SVG file
     """
+    from fmriprep.interfaces.confounds import FMRISummary
     from nipype.interfaces import utility as niu
     from nipype.pipeline import engine as pe
     from niworkflows.engine.workflows import LiterateWorkflow as Workflow
     from templateflow.api import get as get_template
 
     from fmripost_rapidtide.config import DEFAULT_MEMORY_MIN_GB
-    from fmripost_rapidtide.interfaces import DerivativesDataSink
-    from fmripost_rapidtide.interfaces.confounds import FMRISummary
-    from fmripost_rapidtide.interfaces.misc import ApplyTransforms
+    from fmripost_rapidtide.interfaces.bids import DerivativesDataSink
+    from fmripost_rapidtide.interfaces.nipost import NiPostResampleImage
 
     inputnode = pe.Node(
         niu.IdentityInterface(
@@ -344,13 +282,9 @@ def init_carpetplot_wf(
                 'bold',
                 'bold_mask',
                 'confounds_file',
-                'boldref2anat_xfm',
-                'std2anat_xfm',
-                'cifti_bold',
-                'crown_mask',
-                'acompcor_mask',
                 'dummy_scans',
-            ]
+                'desc',
+            ],
         ),
         name='inputnode',
     )
@@ -361,6 +295,7 @@ def init_carpetplot_wf(
     conf_plot = pe.Node(
         FMRISummary(
             tr=metadata['RepetitionTime'],
+            # The sLFO is a large part of the global, CSF and white-matter signals
             confounds_list=[
                 ('global_signal', None, 'GS'),
                 ('csf', None, 'CSF'),
@@ -370,11 +305,10 @@ def init_carpetplot_wf(
             ],
         ),
         name='conf_plot',
-        mem_gb=mem_gb['filesize'],
+        mem_gb=mem_gb,
     )
     ds_report_bold_conf = pe.Node(
         DerivativesDataSink(
-            desc='carpetplot',
             datatype='figures',
             extension='svg',
             dismiss_entities=('echo', 'den', 'res'),
@@ -385,15 +319,12 @@ def init_carpetplot_wf(
     )
 
     parcels = pe.Node(niu.Function(function=_carpet_parcellation), name='parcels')
-    parcels.inputs.nifti = not cifti_output
-    # List transforms
-    mrg_xfms = pe.Node(niu.Merge(2), name='mrg_xfms')
 
-    # Warp segmentation into EPI space
+    # Warp the segmentation into MNI152NLin6Asym, onto the grid of the BOLD series.
+    # Nearest-neighbor interpolation keeps the labels (0-255) intact.
     resample_parc = pe.Node(
-        ApplyTransforms(
-            dimension=3,
-            input_image=str(
+        NiPostResampleImage(
+            in_file=str(
                 get_template(
                     'MNI152NLin2009cAsym',
                     resolution=1,
@@ -402,32 +333,33 @@ def init_carpetplot_wf(
                     extension=['.nii', '.nii.gz'],
                 )
             ),
-            invert_transform_flags=[True, False],
-            interpolation='GenericLabel',
-            args='-u int --verbose',
+            transforms=[
+                str(
+                    get_template(
+                        template='MNI152NLin6Asym',
+                        mode='image',
+                        suffix='xfm',
+                        extension='.h5',
+                        **{'from': 'MNI152NLin2009cAsym'},
+                    ),
+                ),
+            ],
+            order=0,
+            output_dtype='uint8',
         ),
         name='resample_parc',
     )
 
     workflow = Workflow(name=name)
-    if cifti_output:
-        workflow.connect(inputnode, 'cifti_bold', conf_plot, 'in_cifti')
-
     workflow.connect([
-        (inputnode, mrg_xfms, [
-            ('boldref2anat_xfm', 'in1'),
-            ('std2anat_xfm', 'in2'),
-        ]),
-        (inputnode, resample_parc, [('bold_mask', 'reference_image')]),
-        (inputnode, parcels, [('crown_mask', 'crown_mask')]),
-        (inputnode, parcels, [('acompcor_mask', 'acompcor_mask')]),
+        (inputnode, resample_parc, [('bold_mask', 'target_ref')]),
         (inputnode, conf_plot, [
             ('bold', 'in_nifti'),
             ('confounds_file', 'confounds_file'),
             ('dummy_scans', 'drop_trs'),
         ]),
-        (mrg_xfms, resample_parc, [('out', 'transforms')]),
-        (resample_parc, parcels, [('output_image', 'segmentation')]),
+        (inputnode, ds_report_bold_conf, [('desc', 'desc')]),
+        (resample_parc, parcels, [('out_file', 'segmentation')]),
         (parcels, conf_plot, [('out', 'in_segm')]),
         (conf_plot, ds_report_bold_conf, [('out_file', 'in_file')]),
         (conf_plot, outputnode, [('out_file', 'out_carpetplot')]),
@@ -435,8 +367,8 @@ def init_carpetplot_wf(
     return workflow
 
 
-def _carpet_parcellation(segmentation, crown_mask, acompcor_mask, nifti=False):
-    """Generate the union of two masks."""
+def _carpet_parcellation(segmentation):
+    """Map the carpet parcellation's labels to the rows of the carpet plot."""
     from pathlib import Path
 
     import nibabel as nb
@@ -445,15 +377,12 @@ def _carpet_parcellation(segmentation, crown_mask, acompcor_mask, nifti=False):
     img = nb.load(segmentation)
 
     lut = np.zeros((256,), dtype='uint8')
-    lut[100:201] = 1 if nifti else 0  # Ctx GM
-    lut[30:99] = 2 if nifti else 0  # dGM
-    lut[1:11] = 3 if nifti else 1  # WM+CSF
-    lut[255] = 5 if nifti else 0  # Cerebellum
+    lut[100:201] = 1  # Ctx GM
+    lut[30:99] = 2  # dGM
+    lut[1:11] = 3  # WM+CSF
+    lut[255] = 5  # Cerebellum
     # Apply lookup table
     seg = lut[np.uint16(img.dataobj)]
-    seg[np.bool_(nb.load(crown_mask).dataobj)] = 6 if nifti else 2
-    # Separate deep from shallow WM+CSF
-    seg[np.bool_(nb.load(acompcor_mask).dataobj)] = 4 if nifti else 1
 
     outimg = img.__class__(seg.astype('uint8'), img.affine, img.header)
     outimg.set_data_dtype('uint8')
