@@ -125,11 +125,10 @@ def init_bold_minimal_wf(
 
     if not stc.apply:
         workflow.connect([(validate_bold, outputnode, [('out_file', 'bold_minimal')])])
-        reason = (
-            'as requested with `--fmriprep-stc off`'
-            if stc.source == 'override'
-            else 'as *fMRIPrep* had not corrected it'
-        )
+        reason = {
+            'ignore': 'as requested with `--ignore slicetiming`',
+            'fmriprep defaults': 'as its metadata have no slice timing',
+        }.get(stc.source, 'as *fMRIPrep* had not corrected it')
         workflow.__desc__ = f'The raw BOLD series was not slice-time corrected, {reason}. '
         return workflow
 
@@ -160,7 +159,9 @@ def init_bold_minimal_wf(
         (copy_xform, outputnode, [('out_file', 'bold_minimal')]),
     ])  # fmt:skip
     reason = (
-        'as requested with `--fmriprep-stc on`' if stc.source == 'override' else 'as by *fMRIPrep*'
+        "following *fMRIPrep*'s default behavior"
+        if stc.source == 'fmriprep defaults'
+        else 'as by *fMRIPrep*'
     )
     workflow.__desc__ = (
         f'The raw BOLD series was slice-time corrected to {stc.tzero:0.3g}s with '

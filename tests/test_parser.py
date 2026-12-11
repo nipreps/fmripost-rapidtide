@@ -34,8 +34,7 @@ def _parse(tmp_path, *args):
 def test_resampling_defaults(tmp_path):
     opts = _parse(tmp_path)
     assert opts.force_resample is False
-    assert opts.fmriprep_stc == 'auto'
-    assert opts.fmap_jacobian == 'auto'
+    assert opts.ignore == []
     assert opts.slice_time_ref == 0.5
 
 
@@ -43,16 +42,14 @@ def test_resampling_options(tmp_path):
     opts = _parse(
         tmp_path,
         '--force-resample',
-        '--fmriprep-stc',
-        'on',
-        '--fmap-jacobian',
-        'off',
+        '--ignore',
+        'slicetiming',
+        'fmap-jacobian',
         '--slice-time-ref',
         '0.25',
     )
     assert opts.force_resample is True
-    assert opts.fmriprep_stc == 'on'
-    assert opts.fmap_jacobian == 'off'
+    assert opts.ignore == ['slicetiming', 'fmap-jacobian']
     assert opts.slice_time_ref == 0.25
 
 
@@ -66,9 +63,12 @@ def test_slice_time_ref_aliases(tmp_path, value, expected):
     [
         ['--slice-time-ref', 'end'],
         ['--slice-time-ref', '1.5'],
-        ['--fmriprep-stc', 'maybe'],
-        # Replaced by the options above: fMRIPrep's records decide
-        ['--ignore', 'slicetiming'],
+        ['--ignore', 'maybe'],
+        # fMRIPrep's other --ignore choices do not apply here
+        ['--ignore', 'fieldmaps'],
+        # Replaced by --ignore
+        ['--fmriprep-stc', 'off'],
+        ['--fmap-jacobian', 'off'],
     ],
 )
 def test_invalid_options(tmp_path, args):
@@ -182,15 +182,15 @@ def test_explicit_dests(tmp_path):
     from fmripost_rapidtide.cli.parser import _explicit_dests
 
     parser = _build_parser()
-    args = [str(tmp_path), str(tmp_path / 'out'), 'participant', '--fmriprep-stc', 'auto']
+    args = [str(tmp_path), str(tmp_path / 'out'), 'participant', '--ignore', 'slicetiming']
     assert _explicit_dests(parser, args) == {
         'bids_dir',
         'output_dir',
         'analysis_level',
-        'fmriprep_stc',
+        'ignore',
     }
     # Defaults are restored after the second parse
-    assert parser.get_default('fmriprep_stc') == 'auto'
+    assert parser.get_default('ignore') == []
     assert parser.get_default('work_dir') is not None
 
 
@@ -216,8 +216,8 @@ def test_explicit_dests_custom_actions(tmp_path, args, dests):
     parser = _build_parser()
     args = [str(tmp_path), str(tmp_path / 'out'), 'participant', *args]
     expected = vars(parser.parse_args(args))
-    explicit = _explicit_dests(parser, args, Namespace(fmriprep_stc='on'))
-    assert explicit == {'bids_dir', 'output_dir', 'analysis_level', 'fmriprep_stc', *dests}
+    explicit = _explicit_dests(parser, args, Namespace(ignore=['fmap-jacobian']))
+    assert explicit == {'bids_dir', 'output_dir', 'analysis_level', 'ignore', *dests}
     # The values of the second parse are not used, but the defaults must be untouched
     assert vars(parser.parse_args(args)).keys() == expected.keys()
     assert parser.get_default('output_spaces') is None
@@ -246,7 +246,7 @@ def _config_parse(tmp_path, *args, execution='', namespace=None, wrap=list):
         'log_level = 20\n'
         f'{execution}'
         '[workflow]\n'
-        'fmriprep_stc = "off"\n'
+        'ignore = ["slicetiming"]\n'
         'err_on_warn = true\n'
     )
     parse_args(
@@ -269,7 +269,7 @@ def test_config_file_values_kept(tmp_path, restore_config):
     """Values in the config file are not overwritten by argparse defaults."""
     config = restore_config
     _config_parse(tmp_path)
-    assert config.workflow.fmriprep_stc == 'off'
+    assert config.workflow.ignore == ['slicetiming']
     assert config.workflow.err_on_warn is True
     assert config.execution.work_dir == tmp_path / 'file_work'
     assert config.execution.log_level == 20
@@ -281,13 +281,13 @@ def test_config_file_cli_overrides(tmp_path, restore_config):
     config = restore_config
     _config_parse(
         tmp_path,
-        '--fmriprep-stc',
-        'on',
+        '--ignore',
+        'fmap-jacobian',
         '-w',
         str(tmp_path / 'cli_work'),
         '-vv',
     )
-    assert config.workflow.fmriprep_stc == 'on'
+    assert config.workflow.ignore == ['fmap-jacobian']
     assert config.workflow.err_on_warn is True
     assert config.execution.work_dir == tmp_path / 'cli_work'
     assert config.execution.log_level == 15
@@ -320,16 +320,16 @@ def test_config_file_namespace_overrides(tmp_path, restore_config):
     from argparse import Namespace
 
     config = restore_config
-    _config_parse(tmp_path, namespace=Namespace(fmriprep_stc='on'))
-    assert config.workflow.fmriprep_stc == 'on'
+    _config_parse(tmp_path, namespace=Namespace(ignore=['fmap-jacobian']))
+    assert config.workflow.ignore == ['fmap-jacobian']
     assert config.workflow.err_on_warn is True
 
 
 def test_config_file_iterator_args(tmp_path, restore_config):
     """A one-shot iterator of arguments works with a config file."""
     config = restore_config
-    _config_parse(tmp_path, '--fmriprep-stc', 'on', wrap=iter)
-    assert config.workflow.fmriprep_stc == 'on'
+    _config_parse(tmp_path, '--ignore', 'fmap-jacobian', wrap=iter)
+    assert config.workflow.ignore == ['fmap-jacobian']
     assert config.workflow.err_on_warn is True
 
 
@@ -371,7 +371,7 @@ def test_config_file_end_to_end(tmp_path, restore_config):
         ]
         assert config.workflow.dummy_scans == 3
         # Kept from the original config file
-        assert config.workflow.fmriprep_stc == 'off'
+        assert config.workflow.ignore == ['slicetiming']
         assert config.workflow.err_on_warn is True
 
     config.init_spaces()
@@ -384,7 +384,7 @@ def test_config_file_end_to_end(tmp_path, restore_config):
     config.execution.output_spaces = None
     config.workflow.spaces = None
     config.workflow.dummy_scans = None
-    config.workflow.fmriprep_stc = 'auto'
+    config.workflow.ignore = []
     config.workflow.err_on_warn = False
     config.load(config_file, init=('execution',))
     _check()

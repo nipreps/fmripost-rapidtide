@@ -1174,7 +1174,7 @@ def _absorb_desc(workflow, child):
 
 
 def _resolve_generation(*, bold_file, metadata, run_inputs, fmriprep_dirs):
-    """Resolve how fMRIPrep processed a run, from its records and the overrides."""
+    """Resolve how fMRIPrep processed a run, from its records and --ignore."""
     from functools import partial
 
     from fmripost_rapidtide.utils import fmriprep_records as records
@@ -1195,10 +1195,10 @@ def _resolve_generation(*, bold_file, metadata, run_inputs, fmriprep_dirs):
         metadata,
         preproc_sidecars=records.load_sidecars(run_inputs.preproc_sidecars),
         fmriprep_configs=configs,
-        override=config.workflow.fmriprep_stc,
+        ignore='slicetiming' in config.workflow.ignore,
         slice_time_ref=config.workflow.slice_time_ref,
     )
-    log.info(
+    (log.warning if stc.source == 'fmriprep defaults' else log.info)(
         f'Slice-timing correction ({stc.source}): '
         f'{f"tzero={stc.tzero}s" if stc.apply else "not applied"}'
     )
@@ -1225,9 +1225,11 @@ def _resolve_generation(*, bold_file, metadata, run_inputs, fmriprep_dirs):
             configs=configs,
         ),
         fmriprep_configs=configs,
-        override=config.workflow.fmap_jacobian,
+        ignore='fmap-jacobian' in config.workflow.ignore,
     )
-    log.info(f'Jacobian modulation ({jacobian.source}): {jacobian.apply}')
+    (log.warning if jacobian.source == 'fmriprep defaults' else log.info)(
+        f'Jacobian modulation ({jacobian.source}): {jacobian.apply}'
+    )
 
     return _Generation(
         stc=stc,
