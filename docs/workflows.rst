@@ -13,6 +13,9 @@ Otherwise (or with ``--force-resample``), it is generated from the raw BOLD seri
 in one resampling step, replaying what *fMRIPrep* did:
 slice-timing correction is applied only if *fMRIPrep* applied it,
 and susceptibility distortions are corrected with the fieldmap *fMRIPrep* applied.
+When *fMRIPrep*'s records of these steps are missing, its defaults are assumed.
+``--ignore slicetiming`` and ``--ignore fmap-jacobian`` skip slice-timing correction
+and Jacobian modulation of the fieldmap correction, whatever *fMRIPrep* did.
 The denoised series is then resampled to each output space (``--output-spaces``)
 with *fMRIPrep*'s coregistration and normalization transforms.
 

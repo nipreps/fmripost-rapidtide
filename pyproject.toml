@@ -18,7 +18,7 @@ classifiers = [
 ]
 dependencies = [
   "acres",
-  "fmriprep @ git+https://github.com/nipreps/fmriprep.git@master",
+  "fmriprep @ git+https://github.com/nipreps/fmriprep.git@main",
   "codecarbon >= 2",
   "matplotlib >= 3.10",
   "migas >= 0.4.0",

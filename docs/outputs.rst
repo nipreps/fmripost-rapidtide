@@ -86,6 +86,7 @@ Files without a ``space`` entity are in the run's BOLD reference space, where ra
       sub-<label>_[specifiers]_desc-denoised_bold.nii.gz
       sub-<label>_[specifiers]_space-<label>_desc-delay_boldmap.nii.gz
       sub-<label>_[specifiers]_space-<label>_desc-denoised_bold.nii.gz
+      sub-<label>_[specifiers]_space-<label>_desc-sLFO_bold.nii.gz
 
 ``desc-delay_boldmap`` is the delay, in seconds, of the systemic low-frequency oscillation (sLFO)
 in each voxel, and ``desc-strength_boldmap`` is the maximum correlation between the voxel's signal
@@ -96,6 +97,8 @@ The denoised series and the delay map are resampled to each requested output spa
 (``space-<label>``) with *fMRIPrep*'s coregistration and normalization transforms;
 the delay map uses nearest-neighbor interpolation, so that voxels without a delay estimate (0)
 do not blend into neighboring estimates.
+With ``--resample-slfo``, the delayed sLFO regressors (``desc-sLFO_bold``) are resampled to each
+output space too; they are always written in the BOLD reference space.
 
 ``recording-oversampled_desc-sLFO_timeseries`` holds the series rapidtide computes at its
 oversampled rate, a multiple of the BOLD sampling rate: the sLFO regressor used in each pass

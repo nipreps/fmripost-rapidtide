@@ -36,9 +36,6 @@ from fmripost_rapidtide.utils.collect import (
     template_key,
 )
 
-#: Overrides for decisions normally read from fMRIPrep's records
-Override = Literal['auto', 'on', 'off']
-
 #: Nonstandard spaces whose target grid is the anatomical reference
 ANAT_SPACES = ('T1w', 'anat')
 #: Nonstandard spaces whose target grid is the run's coregistration BOLD reference
@@ -737,7 +734,7 @@ class StcDecision:
     tzero: float | None
     #: Slice onsets to pass to 3dTshift, when applied
     slice_timing: tuple[float, ...] | None
-    #: ``'sidecars'``, ``'fmriprep.toml'`` or ``'override'``
+    #: ``'sidecars'``, ``'fmriprep.toml'``, ``'fmriprep defaults'`` or ``'ignore'``
     source: str
 
 
@@ -768,12 +765,12 @@ def resolve_stc(
     *,
     preproc_sidecars: Mapping[str, Mapping] | None = None,
     fmriprep_configs: Mapping[str, Mapping] | None = None,
-    override: Override = 'auto',
+    ignore: bool = False,
     slice_time_ref: float = 0.5,
 ) -> StcDecision:
     """Decide whether to slice-timing correct a run before resampling it, as fMRIPrep did.
 
-    With ``override='auto'``, the decision comes from, in order of authority:
+    Unless ``ignore`` is set, the decision comes from, in order of authority:
 
     1. The sidecars of the run's preprocessed BOLD series (written by fMRIPrep's
        ``--level full`` only), which must agree on ``SliceTimingCorrected`` and
@@ -783,7 +780,9 @@ def resolve_stc(
        reference time follows from ``workflow.slice_time_ref``. The configurations
        must agree on both settings.
 
-    When both are available they must agree.
+    When both are available they must agree. When neither is, fMRIPrep's defaults are
+    assumed: correction is applied iff the raw metadata has ``SliceTiming``, with the
+    reference time from ``slice_time_ref``.
 
     Parameters
     ----------
@@ -794,41 +793,41 @@ def resolve_stc(
     fmriprep_configs
         Parsed fMRIPrep configurations that processed the run
         (see :func:`select_fmriprep_configs`), keyed by file name.
-    override
-        ``'on'`` or ``'off'`` to skip fMRIPrep's records and force the decision.
+    ignore
+        Skip slice-timing correction, whatever fMRIPrep's records say
+        (``--ignore slicetiming``).
     slice_time_ref
-        Fraction of the slice acquisition range to correct to, with ``override='on'``.
+        Fraction of the slice acquisition range to correct to, when fMRIPrep's records
+        are missing.
 
     Raises
     ------
     ValueError
-        If the records disagree or are missing, or correction is applied without
-        usable ``SliceTiming``.
+        If the records disagree, or correction is applied without usable
+        ``SliceTiming``.
 
     """
-    if override not in ('auto', 'on', 'off'):
-        raise ValueError(f'Unknown slice-timing override: {override!r}')
+    if ignore:
+        return StcDecision(apply=False, tzero=None, slice_timing=None, source='ignore')
 
     slice_timing = raw_metadata.get('SliceTiming') or []
-    if override == 'off':
-        return StcDecision(apply=False, tzero=None, slice_timing=None, source='override')
+    from_sidecars = _stc_from_sidecars(preproc_sidecars or {})
+    from_configs = _stc_from_configs(slice_timing, fmriprep_configs or {})
+    if from_sidecars is None and from_configs is None:
+        if not slice_timing:
+            return StcDecision(
+                apply=False,
+                tzero=None,
+                slice_timing=None,
+                source='fmriprep defaults',
+            )
 
-    if override == 'on':
-        _check_slice_timing(slice_timing, 'Slice-timing correction was forced')
+        _check_slice_timing(slice_timing, "fMRIPrep's defaults apply slice-timing correction")
         return StcDecision(
             apply=True,
             tzero=compute_tzero(slice_timing, slice_time_ref),
             slice_timing=tuple(slice_timing),
-            source='override',
-        )
-
-    from_sidecars = _stc_from_sidecars(preproc_sidecars or {})
-    from_configs = _stc_from_configs(slice_timing, fmriprep_configs or {})
-    if from_sidecars is None and from_configs is None:
-        raise ValueError(
-            'Cannot tell whether fMRIPrep slice-timing corrected this run: no preprocessed '
-            'BOLD sidecar records it and no fmriprep.toml matches the run. '
-            'Set --fmriprep-stc on or off.'
+            source='fmriprep defaults',
         )
 
     if from_sidecars is not None and from_configs is not None:
@@ -844,7 +843,7 @@ def resolve_stc(
                 f'correction: sidecars say applied={from_sidecars[0]}, '
                 f'StartTime={from_sidecars[1]}; fmriprep.toml implies '
                 f'applied={from_configs[0]}, StartTime={from_configs[1]}. '
-                'Set --fmriprep-stc on or off.'
+                'Use --ignore slicetiming to skip slice-timing correction.'
             )
 
     apply, tzero = from_sidecars if from_sidecars is not None else from_configs
@@ -865,7 +864,8 @@ def _check_slice_timing(slice_timing: Sequence[float], context: str) -> None:
     if len(slice_timing) < 2:
         raise ValueError(
             f'{context}, but the raw BOLD metadata have '
-            f'{"no" if not slice_timing else "a single-value"} SliceTiming.'
+            f'{"no" if not slice_timing else "a single-value"} SliceTiming. '
+            'Use --ignore slicetiming to skip slice-timing correction.'
         )
 
 
@@ -916,7 +916,8 @@ def _stc_from_configs(
         # sidecar writer treats a single value as missing; neither is reliable here.
         raise ValueError(
             'The raw BOLD metadata have a single-value SliceTiming, for which fMRIPrep '
-            'records slice-timing correction inconsistently. Set --fmriprep-stc on or off.'
+            'records slice-timing correction inconsistently. Use --ignore slicetiming to '
+            'skip slice-timing correction.'
         )
 
     slice_time_ref = agreed_setting(configs, 'workflow', 'slice_time_ref', 0.5)
@@ -1010,7 +1011,8 @@ class JacobianDecision:
 
     #: Whether to apply Jacobian modulation
     apply: bool
-    #: ``'no fieldmap'``, ``'fmriprep.toml'``, ``'estimator'`` or ``'override'``
+    #: ``'no fieldmap'``, ``'fmriprep.toml'``, ``'estimator'``, ``'fmriprep defaults'``
+    #: or ``'ignore'``
     source: str
 
 
@@ -1019,13 +1021,15 @@ def resolve_jacobian(
     *,
     estimator_methods: Mapping[str, object] | Callable[[], Mapping[str, object]] | None = None,
     fmriprep_configs: Mapping[str, Mapping] | None = None,
-    override: Override = 'auto',
+    ignore: bool = False,
 ) -> JacobianDecision:
     """Decide whether to apply Jacobian modulation, as fMRIPrep did.
 
     Mirrors ``_jacobian_for`` in ``fmriprep/workflows/base.py``: without a fieldmap,
     never; if ``fmap-jacobian`` is in fMRIPrep's ``workflow.force``, always; if it is in
-    ``workflow.ignore``, never; otherwise only for PEPOLAR estimators.
+    ``workflow.ignore``, never; otherwise only for PEPOLAR estimators. Without any
+    fMRIPrep configuration, fMRIPrep's defaults are assumed (neither ``force`` nor
+    ``ignore`` lists ``fmap-jacobian``).
 
     Parameters
     ----------
@@ -1037,40 +1041,32 @@ def resolve_jacobian(
         function returning them, called only when the decision depends on them.
     fmriprep_configs
         Parsed fMRIPrep configurations that processed the run.
-    override
-        ``'on'`` or ``'off'`` to skip fMRIPrep's records and force the decision.
+    ignore
+        Skip Jacobian modulation, whatever fMRIPrep's records say
+        (``--ignore fmap-jacobian``).
 
     Raises
     ------
     ValueError
-        If no configuration is available, they disagree, or ``fmap_id`` is not among
-        the estimators.
+        If the configurations disagree, or ``fmap_id`` is not among the estimators.
 
     """
-    if override not in ('auto', 'on', 'off'):
-        raise ValueError(f'Unknown Jacobian override: {override!r}')
-
     if not fmap_id:
         return JacobianDecision(apply=False, source='no fieldmap')
 
-    if override != 'auto':
-        return JacobianDecision(apply=override == 'on', source='override')
+    if ignore:
+        return JacobianDecision(apply=False, source='ignore')
 
-    if not fmriprep_configs:
-        raise ValueError(
-            'Cannot tell whether fMRIPrep applied Jacobian modulation with fieldmap '
-            f'{fmap_id}: no fmriprep.toml matches the run. Set --fmap-jacobian on or off.'
-        )
+    if fmriprep_configs:
+        if 'fmap-jacobian' in agreed_setting(
+            fmriprep_configs, 'workflow', 'force', normalize=_as_names
+        ):
+            return JacobianDecision(apply=True, source='fmriprep.toml')
 
-    if 'fmap-jacobian' in agreed_setting(
-        fmriprep_configs, 'workflow', 'force', normalize=_as_names
-    ):
-        return JacobianDecision(apply=True, source='fmriprep.toml')
-
-    if 'fmap-jacobian' in agreed_setting(
-        fmriprep_configs, 'workflow', 'ignore', normalize=_as_names
-    ):
-        return JacobianDecision(apply=False, source='fmriprep.toml')
+        if 'fmap-jacobian' in agreed_setting(
+            fmriprep_configs, 'workflow', 'ignore', normalize=_as_names
+        ):
+            return JacobianDecision(apply=False, source='fmriprep.toml')
 
     if callable(estimator_methods):
         estimator_methods = estimator_methods()
@@ -1079,9 +1075,13 @@ def resolve_jacobian(
     if fmap_id not in methods:
         raise ValueError(
             f'Fieldmap {fmap_id} does not match any estimator fMRIPrep would find '
-            f'({", ".join(sorted(methods)) or "none"}). Set --fmap-jacobian on or off.'
+            f'({", ".join(sorted(methods)) or "none"}). Use --ignore fmap-jacobian to '
+            'skip Jacobian modulation.'
         )
 
     method = methods[fmap_id]
     name = getattr(method, 'name', method)
-    return JacobianDecision(apply=str(name).upper() == 'PEPOLAR', source='estimator')
+    return JacobianDecision(
+        apply=str(name).upper() == 'PEPOLAR',
+        source='estimator' if fmriprep_configs else 'fmriprep defaults',
+    )

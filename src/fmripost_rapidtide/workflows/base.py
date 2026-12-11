@@ -796,10 +796,29 @@ def init_denoise_single_run_wf(*, run: RunSetup):
         ]),
     ])  # fmt:skip
 
-    def _warp(bold_type, space_plan):
-        """Resample the preprocessed or denoised series and the brain mask to a space.
+    # The voxelwise lagged sLFO regressor, written in the BOLD reference space
+    rapidtide_confounds_wf = init_rapidtide_confounds_wf(
+        bold_file=run.name_source,
+        metadata={},
+        mem_gb=mem_gb,
+    )
+    workflow.connect([
+        (inputnode, rapidtide_confounds_wf, [
+            ('bold', 'inputnode.bold'),
+            ('bold_mask', 'inputnode.bold_mask'),
+            # Rapidtide outputs
+            ('lagtcgenerator', 'inputnode.lagtcgenerator'),
+            ('delay_map', 'inputnode.delay_map'),
+            ('valid_mask', 'inputnode.valid_mask'),
+            ('skip_vols', 'inputnode.skip_vols'),
+        ]),
+    ])  # fmt:skip
 
-        The denoised series is resampled with the delay map.
+    def _warp(bold_type, space_plan):
+        """Resample a series in the BOLD reference and the brain mask to a space.
+
+        ``bold_type`` is ``'preprocessed'``, ``'denoised'`` (resampled with the delay
+        map) or ``'slfo'`` (the voxelwise lagged sLFO regressor).
         """
         maps = ('delay_map',) if bold_type == 'denoised' else ()
         warp_wf = init_warp_boldref_series_wf(
@@ -818,14 +837,18 @@ def init_denoise_single_run_wf(*, run: RunSetup):
         ])  # fmt:skip
         if bold_type == 'preprocessed':
             workflow.connect([(inputnode, warp_wf, [('bold', 'inputnode.bold')])])
+        elif bold_type == 'slfo':
+            workflow.connect([
+                (rapidtide_confounds_wf, warp_wf, [('outputnode.slfo', 'inputnode.bold')]),
+            ])  # fmt:skip
         else:
             workflow.connect([(denoise_bold, warp_wf, [('denoised', 'inputnode.bold')])])
 
         return warp_wf
 
-    # Write the denoised series in each output space. Denoising was done in the
-    # run's BOLD reference, so the series is resampled with the coregistration
-    # (and normalization) transforms only.
+    # Write the denoised series (and, with --resample-slfo, the lagged sLFO regressor)
+    # in each output space. Denoising was done in the run's BOLD reference, so the
+    # series are resampled with the coregistration (and normalization) transforms only.
     denoised_warps = {}
     for space_plan in run.outputs:
         ds_denoised_bold = pe.Node(
@@ -843,6 +866,7 @@ def init_denoise_single_run_wf(*, run: RunSetup):
         ])  # fmt:skip
 
         if space_plan.kind == 'func':
+            # The lagged sLFO regressor is already written in this space
             workflow.connect([(denoise_bold, ds_denoised_bold, [('denoised', 'in_file')])])
             continue
 
@@ -863,32 +887,37 @@ def init_denoise_single_run_wf(*, run: RunSetup):
             (inputnode, ds_delay_map, [(('delay_map', _sidecar), 'meta_dict')]),
         ])  # fmt:skip
 
+        if config.workflow.resample_slfo:
+            warp_slfo = _warp('slfo', space_plan)
+            ds_slfo = pe.Node(
+                DerivativesDataSink(
+                    compress=True,
+                    desc='sLFO',
+                    suffix='bold',
+                    **space_plan.entities,
+                ),
+                name=f'ds_slfo_{_space_slug(space_plan)}',
+                run_without_submitting=True,
+            )
+            workflow.connect([
+                (warp_slfo, ds_slfo, [('outputnode.bold', 'in_file')]),
+                (rapidtide_confounds_wf, ds_slfo, [
+                    (('outputnode.slfo_json', load_json), 'meta_dict'),
+                ]),
+            ])  # fmt:skip
+
     resampled = [space_plan.key for space_plan in run.outputs if space_plan.kind != 'func']
     if resampled:
+        series = (
+            'The denoised BOLD series, the lagged sLFO regressor'
+            if config.workflow.resample_slfo
+            else 'The denoised BOLD series'
+        )
         workflow.__postdesc__ += (
-            f'The denoised BOLD series and the delay map were resampled to '
+            f'{series} and the delay map were resampled to '
             f"{list_to_str(resampled)} with *fMRIPrep*'s coregistration and "
             'normalization transforms (the delay map with nearest-neighbor interpolation).\n'
         )
-
-    # Generate voxel-wise regressors file(s)
-    # TODO: Generate voxelwise regressor files in the output spaces from the warped delay maps
-    rapidtide_confounds_wf = init_rapidtide_confounds_wf(
-        bold_file=run.name_source,
-        metadata={},
-        mem_gb=mem_gb,
-    )
-    workflow.connect([
-        (inputnode, rapidtide_confounds_wf, [
-            ('bold', 'inputnode.bold'),
-            ('bold_mask', 'inputnode.bold_mask'),
-            # Rapidtide outputs
-            ('lagtcgenerator', 'inputnode.lagtcgenerator'),
-            ('delay_map', 'inputnode.delay_map'),
-            ('valid_mask', 'inputnode.valid_mask'),
-            ('skip_vols', 'inputnode.skip_vols'),
-        ]),
-    ])  # fmt:skip
 
     # Generate non-rapidtide confounds (e.g., FC inflation metric) in MNI152NLin6Asym,
     # reusing the denoised series of that output space if it was requested
@@ -1174,7 +1203,7 @@ def _absorb_desc(workflow, child):
 
 
 def _resolve_generation(*, bold_file, metadata, run_inputs, fmriprep_dirs):
-    """Resolve how fMRIPrep processed a run, from its records and the overrides."""
+    """Resolve how fMRIPrep processed a run, from its records and --ignore."""
     from functools import partial
 
     from fmripost_rapidtide.utils import fmriprep_records as records
@@ -1195,10 +1224,10 @@ def _resolve_generation(*, bold_file, metadata, run_inputs, fmriprep_dirs):
         metadata,
         preproc_sidecars=records.load_sidecars(run_inputs.preproc_sidecars),
         fmriprep_configs=configs,
-        override=config.workflow.fmriprep_stc,
+        ignore='slicetiming' in config.workflow.ignore,
         slice_time_ref=config.workflow.slice_time_ref,
     )
-    log.info(
+    (log.warning if stc.source == 'fmriprep defaults' else log.info)(
         f'Slice-timing correction ({stc.source}): '
         f'{f"tzero={stc.tzero}s" if stc.apply else "not applied"}'
     )
@@ -1225,9 +1254,11 @@ def _resolve_generation(*, bold_file, metadata, run_inputs, fmriprep_dirs):
             configs=configs,
         ),
         fmriprep_configs=configs,
-        override=config.workflow.fmap_jacobian,
+        ignore='fmap-jacobian' in config.workflow.ignore,
     )
-    log.info(f'Jacobian modulation ({jacobian.source}): {jacobian.apply}')
+    (log.warning if jacobian.source == 'fmriprep defaults' else log.info)(
+        f'Jacobian modulation ({jacobian.source}): {jacobian.apply}'
+    )
 
     return _Generation(
         stc=stc,

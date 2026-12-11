@@ -713,45 +713,36 @@ def test_stc_sources_disagree(sidecar, workflow):
         )
 
 
-def test_stc_no_source():
-    with pytest.raises(ValueError, match='Set --fmriprep-stc on or off'):
-        resolve_stc({'SliceTiming': SLICE_TIMING})
-
-
-def test_stc_override_on():
-    decision = resolve_stc(
-        {'SliceTiming': SLICE_TIMING},
-        preproc_sidecars={'a.json': {'SliceTimingCorrected': False}},
-        override='on',
-        slice_time_ref=0.0,
-    )
+def test_stc_no_source_defaults():
+    """Without fMRIPrep's records, its defaults apply: correct to slice_time_ref."""
+    decision = resolve_stc({'SliceTiming': SLICE_TIMING}, slice_time_ref=0.0)
     assert decision.apply
     assert decision.tzero == 0.0
     assert decision.slice_timing == tuple(SLICE_TIMING)
-    assert decision.source == 'override'
+    assert decision.source == 'fmriprep defaults'
 
 
-@pytest.mark.parametrize(
-    ('metadata', 'match'), [({}, 'no SliceTiming'), ({'SliceTiming': [0.0]}, 'single-value')]
-)
-def test_stc_override_on_without_slice_timing(metadata, match):
-    with pytest.raises(ValueError, match=match):
-        resolve_stc(metadata, override='on')
+def test_stc_no_source_no_slice_timing():
+    decision = resolve_stc({})
+    assert not decision.apply
+    assert decision.source == 'fmriprep defaults'
 
 
-def test_stc_override_off():
+def test_stc_no_source_single_value():
+    with pytest.raises(ValueError, match='single-value.*--ignore slicetiming'):
+        resolve_stc({'SliceTiming': [0.0]})
+
+
+@pytest.mark.parametrize('metadata', [{'SliceTiming': SLICE_TIMING}, {'SliceTiming': [0.0]}])
+def test_stc_ignore(metadata):
     decision = resolve_stc(
-        {'SliceTiming': SLICE_TIMING},
+        metadata,
         preproc_sidecars={'a.json': {'SliceTimingCorrected': True, 'StartTime': 0.75}},
-        override='off',
+        fmriprep_configs={'a': _toml()},
+        ignore=True,
     )
     assert not decision.apply
-    assert decision.source == 'override'
-
-
-def test_stc_unknown_override():
-    with pytest.raises(ValueError, match='Unknown slice-timing override'):
-        resolve_stc({}, override='maybe')
+    assert decision.source == 'ignore'
 
 
 # resolve_dummy_scans
@@ -830,18 +821,23 @@ METHODS = {
 }
 
 
-@pytest.mark.parametrize('override', ['auto', 'on', 'off'])
-def test_jacobian_without_fieldmap(override):
-    decision = resolve_jacobian(None, override=override)
+@pytest.mark.parametrize('ignore', [False, True])
+def test_jacobian_without_fieldmap(ignore):
+    decision = resolve_jacobian(None, ignore=ignore)
     assert not decision.apply
     assert decision.source == 'no fieldmap'
 
 
-@pytest.mark.parametrize(('override', 'expected'), [('on', True), ('off', False)])
-def test_jacobian_override(override, expected):
-    decision = resolve_jacobian('unknown', override=override)
-    assert decision.apply is expected
-    assert decision.source == 'override'
+@pytest.mark.parametrize('configs', [None, {'a': _toml(force=['fmap-jacobian'])}])
+def test_jacobian_ignore(configs):
+    decision = resolve_jacobian(
+        'pepolar',
+        estimator_methods=_fail,
+        fmriprep_configs=configs,
+        ignore=True,
+    )
+    assert not decision.apply
+    assert decision.source == 'ignore'
 
 
 @pytest.mark.parametrize(
@@ -881,9 +877,12 @@ def test_jacobian_ignored(fmap_id):
     assert decision.source == 'fmriprep.toml'
 
 
-def test_jacobian_without_configs():
-    with pytest.raises(ValueError, match='no fmriprep.toml matches'):
-        resolve_jacobian('pepolar', estimator_methods=METHODS)
+@pytest.mark.parametrize(('fmap_id', 'expected'), [('pepolar', True), ('syn', False)])
+def test_jacobian_without_configs(fmap_id, expected):
+    """Without fMRIPrep's configuration, its defaults apply: only for PEPOLAR."""
+    decision = resolve_jacobian(fmap_id, estimator_methods=METHODS)
+    assert decision.apply is expected
+    assert decision.source == 'fmriprep defaults'
 
 
 @pytest.mark.parametrize('methods', [METHODS, {}, None])
@@ -897,11 +896,6 @@ def test_jacobian_configs_disagree(key):
     configs = {'a': _toml(**{key: ['fmap-jacobian']}), 'b': _toml()}
     with pytest.raises(ValueError, match=f'disagree on workflow.{key}'):
         resolve_jacobian('pepolar', estimator_methods=METHODS, fmriprep_configs=configs)
-
-
-def test_jacobian_unknown_override():
-    with pytest.raises(ValueError, match='Unknown Jacobian override'):
-        resolve_jacobian('pepolar', override='maybe')
 
 
 def test_jacobian_estimator_methods_are_lazy():
@@ -921,6 +915,3 @@ def test_jacobian_estimator_methods_are_lazy():
     assert decision.apply
     assert decision.source == 'estimator'
     assert calls == [True]
-
-    for override in ('on', 'off'):
-        resolve_jacobian('pepolar', estimator_methods=_fail, override=override)

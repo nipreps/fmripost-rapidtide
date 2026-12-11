@@ -632,6 +632,15 @@ def _build_parser(**kwargs):
         ),
         default=DEFAULT_OUTPUTLEVEL,
     )
+    output.add_argument(
+        '--resample-slfo',
+        action='store_true',
+        default=False,
+        help=(
+            'Also write the voxelwise lagged sLFO regressor in each output space '
+            '(--output-spaces). It is always written in the BOLD reference space.'
+        ),
+    )
 
     # Experimental options (not fully tested, may not work)
     experimental = parser.add_argument_group(
@@ -801,8 +810,8 @@ def _build_parser(**kwargs):
             'BOLD series fMRIPrep did not write are generated from the raw BOLD series, '
             'replaying what fMRIPrep did: slice-timing correction, and fieldmap correction '
             'with or without Jacobian modulation. These decisions are read from '
-            "fMRIPrep's outputs and run configuration (fmriprep.toml); the options below "
-            'only override them when those records are missing or ambiguous.'
+            "fMRIPrep's outputs and run configuration (fmriprep.toml). When those records "
+            "are missing, fMRIPrep's defaults are assumed."
         ),
     )
     g_resample.add_argument(
@@ -815,13 +824,17 @@ def _build_parser(**kwargs):
         ),
     )
     g_resample.add_argument(
-        '--fmriprep-stc',
+        '--ignore',
+        required=False,
         action='store',
-        choices=['auto', 'on', 'off'],
-        default='auto',
+        nargs='+',
+        default=[],
+        choices=['slicetiming', 'fmap-jacobian'],
         help=(
-            'Whether fMRIPrep applied slice-timing correction. "auto" (default) reads it '
-            'from fMRIPrep\'s outputs; "on" corrects to --slice-time-ref.'
+            'Ignore selected aspects of the input dataset to disable corresponding parts '
+            'of the resampling workflow (a space-delimited list), whatever fMRIPrep did: '
+            '"slicetiming" skips slice-timing correction, and "fmap-jacobian" skips '
+            'Jacobian modulation of fieldmap correction.'
         ),
     )
     g_resample.add_argument(
@@ -831,20 +844,10 @@ def _build_parser(**kwargs):
         default=0.5,
         type=SliceTimeRef,
         help=(
-            'With --fmriprep-stc on: the time of the reference slice to correct BOLD values '
-            'to, as a fraction of acquisition time. 0 indicates the start, 0.5 the '
-            'midpoint, and 1 the end of acquisition. The alias `start` corresponds to 0, '
-            'and `middle` to 0.5. The default value is 0.5.'
-        ),
-    )
-    g_resample.add_argument(
-        '--fmap-jacobian',
-        action='store',
-        choices=['auto', 'on', 'off'],
-        default='auto',
-        help=(
-            'Whether fMRIPrep modulated fieldmap correction by the Jacobian. "auto" '
-            "(default) reads it from fMRIPrep's run configuration and fieldmaps."
+            'The time of the reference slice to correct BOLD values to, as a fraction of '
+            "acquisition time, when fMRIPrep's records of it are missing. 0 indicates the "
+            'start, 0.5 the midpoint, and 1 the end of acquisition. The alias `start` '
+            'corresponds to 0, and `middle` to 0.5. The default value is 0.5.'
         ),
     )
     g_conf.add_argument(
