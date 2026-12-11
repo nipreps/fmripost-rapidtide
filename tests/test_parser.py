@@ -417,3 +417,8 @@ def test_raw_derivatives_validation_no_t1w(tmp_path, restore_config, monkeypatch
     _config_parse(tmp_path, '-d', f'fmriprep={fmriprep_dir}')
     assert len(validator_configs) == 1
     assert 'NO_T1W' not in validator_configs[0]['error']
+
+
+def test_resample_slfo(tmp_path):
+    assert _parse(tmp_path).resample_slfo is False
+    assert _parse(tmp_path, '--resample-slfo').resample_slfo is True

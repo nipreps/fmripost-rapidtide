@@ -632,6 +632,15 @@ def _build_parser(**kwargs):
         ),
         default=DEFAULT_OUTPUTLEVEL,
     )
+    output.add_argument(
+        '--resample-slfo',
+        action='store_true',
+        default=False,
+        help=(
+            'Also write the voxelwise lagged sLFO regressor in each output space '
+            '(--output-spaces). It is always written in the BOLD reference space.'
+        ),
+    )
 
     # Experimental options (not fully tested, may not work)
     experimental = parser.add_argument_group(
