@@ -213,12 +213,12 @@ def test_resample_fallback_readout_time(inputs, tmp_path, monkeypatch):
     [{'PhaseEncodingDirection': 'j-'}, {'TotalReadoutTime': 0.05}],
 )
 def test_resample_fieldmap_without_pe_info(inputs, tmp_path, monkeypatch, metadata):
-    """Without a readout time or PE direction, fMRIPrep resamples without SDC."""
-    from fmriprep.interfaces.resampling import (
-        DistortionParameters,
-        ReconstructFieldmap,
-        ResampleSeries,
-    )
+    """Without a readout time or PE direction, fMRIPrep resamples without SDC.
+
+    fMRIPrep's own ResampleSeries is not called with the fieldmap here: with nipost >= 0.4
+    it raises when given a fieldmap without a readout time or PE direction.
+    """
+    from fmriprep.interfaces.resampling import ResampleSeries
 
     monkeypatch.chdir(tmp_path)
     ours = NiPostResample(
@@ -232,25 +232,11 @@ def test_resample_fieldmap_without_pe_info(inputs, tmp_path, monkeypatch, metada
         fmap_coeffs=[inputs['coeffs']],
     ).run()
 
-    params = DistortionParameters(metadata=metadata, in_file=inputs['bold']).run().outputs
-    fieldmap = ReconstructFieldmap(
-        in_coeffs=[inputs['coeffs']],
-        target_ref_file=inputs['target'],
-        transforms=[inputs['run2fmap'], inputs['coreg'], inputs['anat2std']],
-        inverse=[True, False, False],
-    ).run()
     resample = ResampleSeries(
         in_file=inputs['bold'],
         ref_file=inputs['target'],
         transforms=[inputs['hmc'], inputs['coreg'], inputs['anat2std']],
-        fieldmap=fieldmap.outputs.out_file,
     )
-    if params.readout_time:
-        resample.inputs.ro_time = params.readout_time
-
-    if params.pe_direction:
-        resample.inputs.pe_dir = params.pe_direction
-
     theirs = nb.load(resample.run().outputs.out_file)
     assert np.array_equal(nb.load(ours.outputs.out_file).get_fdata(), theirs.get_fdata())
 
