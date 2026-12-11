@@ -124,6 +124,7 @@ def init_rapidtide_fit_wf(
                 'strength_map',
                 'slfo_amplitude',
                 'runoptions',
+                'timeseries',
             ],
         ),
         name='outputnode',
@@ -227,21 +228,22 @@ def init_rapidtide_fit_wf(
         (ds_delay_map, outputnode, [('out_file', 'delay_map')]),
     ])  # fmt:skip
 
-    ds_regressor = pe.Node(
-        DerivativesDataSink(
-            desc='regressor',
-            suffix='timeseries',
-            extension='.tsv',
-        ),
-        name='ds_regressor',
+    # rapidtide's per-volume time series, which go in the confounds file
+    collect_timeseries = pe.Node(
+        niu.Merge(5),
+        name='collect_timeseries',
         run_without_submitting=True,
     )
     workflow.connect([
-        (rapidtide, ds_regressor, [
-            ('lagtcgenerator', 'in_file'),
-            (('lagtcgenerator_json', load_json), 'meta_dict'),
+        (rapidtide, outputnode, [('lagtcgenerator', 'lagtcgenerator')]),
+        (rapidtide, collect_timeseries, [
+            ('lagtcgenerator', 'in1'),
+            ('initialregressor', 'in2'),
+            ('movingregressor', 'in3'),
+            ('refinedmovingregressor', 'in4'),
+            ('regionalprefilter', 'in5'),
         ]),
-        (ds_regressor, outputnode, [('out_file', 'lagtcgenerator')]),
+        (collect_timeseries, outputnode, [('out', 'timeseries')]),
     ])  # fmt:skip
 
     ds_strength_map = pe.Node(
@@ -278,28 +280,32 @@ def init_rapidtide_fit_wf(
         (ds_slfo_amplitude, outputnode, [('out_file', 'slfo_amplitude')]),
     ])  # fmt:skip
 
+    # title, figure desc, colormap, axis label, and whether the map cannot be negative
     map_dict = {
-        'maxtimemap': ['Delay Map', 'delay', 'viridis', 'Delay (s)'],
-        'strengthmap': ['Strength Map', 'strength', 'hot', 'Maximum correlation'],
+        'maxtimemap': ['Delay Map', 'delay', 'viridis', 'Delay (s)', False],
+        'strengthmap': ['Strength Map', 'strength', 'hot', 'Maximum correlation', True],
         'delayrankordermap': [
             'Delay Rank Order Map',
             'timepercentile',
             'viridis',
             'Percentile of the delay',
+            True,
         ],
         'correlationwidthmap': [
             'Correlation Width Map',
             'maxwidth',
             'plasma',
             'Width of the correlation peak (s)',
+            True,
         ],
     }
-    for image, (title, metric, cmap, xlabel) in map_dict.items():
+    for image, (title, metric, cmap, xlabel, nonnegative) in map_dict.items():
         report_wf = init_rapidtide_map_reporting_wf(
             title=title,
             metric=metric,
             cmap=cmap,
             xlabel=xlabel,
+            nonnegative=nonnegative,
             name=f'{image}_report_wf',
         )
         workflow.connect([
@@ -655,7 +661,7 @@ in the BOLD reference space of each run.
 The six head-motion parameters estimated by *fMRIPrep*, and their temporal derivatives,
 were regressed out of the BOLD series, which was then {smoothing}{band}.
 Analyses were restricted to *fMRIPrep*'s brain mask, and gray-matter,
-white-matter and CSF masks were derived from *fMRIPrep*'s anatomical segmentation,
+white-matter, and CSF masks were derived from *fMRIPrep*'s anatomical segmentation,
 resampled to the BOLD reference.
 The initial sLFO regressor was the mean signal of gray-matter voxels.
 {delays}

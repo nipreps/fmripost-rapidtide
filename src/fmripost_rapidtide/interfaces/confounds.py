@@ -120,3 +120,180 @@ class FCInflation(SimpleInterface):
         self._results['metrics'] = metrics
 
         return runtime
+
+
+#: How rapidtide's per-volume time series map onto confound columns, by ``desc`` entity.
+#: Each entry maps rapidtide's column name to ours (None drops the column), and gives
+#: the description written to the sidecar. ``{pass}`` is filled from rapidtide's names.
+RAPIDTIDE_CONFOUNDS = {
+    'lagtcgenerator': {
+        'timecourse': (
+            'slfo_regressor',
+            'The sLFO regressor whose delayed copy was removed from each voxel',
+        ),
+    },
+    'initialmovingregressor': {
+        'prefilt': (
+            'slfo_initial_unfiltered',
+            'The initial sLFO regressor (mean gray-matter signal), before band-pass filtering',
+        ),
+        'postfilt': (
+            'slfo_initial_filtered',
+            'The initial sLFO regressor (mean gray-matter signal), after band-pass filtering',
+        ),
+    },
+    'movingregressor': {
+        r'pass(?P<n>\d+)': (
+            'slfo_pass{n}',
+            'The sLFO regressor used in pass {n} of the delay estimation',
+        ),
+    },
+    'refinedmovingregressor': {
+        r'unfiltered_pass(?P<n>\d+)': (
+            'slfo_refined_unfiltered_pass{n}',
+            'The sLFO regressor refined at the end of pass {n}, before band-pass filtering',
+        ),
+        r'filtered_pass(?P<n>\d+)': (
+            'slfo_refined_filtered_pass{n}',
+            'The sLFO regressor refined at the end of pass {n}, after band-pass filtering',
+        ),
+    },
+    'regionalprefilter': {
+        r'(?P<region>[A-Za-z]+)_LFO': (
+            'lfo_{region}_before',
+            'Mean band-pass filtered signal in the {region_name}, before denoising',
+        ),
+    },
+    'regionalpostfilter': {
+        # The sLFO regressor at each volume, which duplicates slfo_regressor
+        'sLFO': (None, None),
+        r'(?P<region>[A-Za-z]+)_LFO': (
+            'lfo_{region}_after',
+            'Mean band-pass filtered signal in the {region_name}, after denoising',
+        ),
+    },
+    'lfofilterNoiseRemoved': {
+        'removedbyglm': (
+            'slfo_removed_variance',
+            'Variance, across voxels, of the signal removed by denoising at each volume',
+        ),
+    },
+}
+
+#: rapidtide's region names in the regional time series
+REGIONS = {
+    'startregressormask': ('initial_mask', 'voxels used for the initial sLFO regressor'),
+    'brain': ('brain', 'brain mask'),
+    'GM': ('gm', 'gray matter'),
+    'WM': ('wm', 'white matter'),
+    'CSF': ('csf', 'CSF'),
+}
+
+
+class _RapidtideConfoundsInputSpec(BaseInterfaceInputSpec):
+    in_files = traits.List(
+        traits.Str,
+        mandatory=True,
+        desc=(
+            "rapidtide's time series (TSV files, each with a JSON sidecar). "
+            'Files that do not exist, or have no entry in RAPIDTIDE_CONFOUNDS, are skipped.'
+        ),
+    )
+    n_volumes = traits.Int(mandatory=True, desc='Number of volumes in the BOLD series')
+    repetition_time = traits.Float(mandatory=True, desc='Repetition time, in seconds')
+
+
+class _RapidtideConfoundsOutputSpec(TraitedSpec):
+    confounds_file = File(exists=True, desc='One column per time series, one row per volume')
+    confounds_metadata = traits.Dict(desc='Description of each column, for the sidecar')
+
+
+class RapidtideConfounds(SimpleInterface):
+    """Collect rapidtide's per-volume time series into one confounds table."""
+
+    input_spec = _RapidtideConfoundsInputSpec
+    output_spec = _RapidtideConfoundsOutputSpec
+
+    def _run_interface(self, runtime):
+        import os
+
+        import pandas as pd
+
+        columns, metadata = {}, {}
+        for in_file in self.inputs.in_files:
+            for name, (values, description) in _read_confounds(
+                in_file,
+                self.inputs.n_volumes,
+                self.inputs.repetition_time,
+            ).items():
+                columns[name] = values
+                metadata[name] = {'Description': description}
+
+        out_file = os.path.abspath('rapidtide_confounds.tsv')
+        pd.DataFrame(columns).to_csv(out_file, sep='\t', index=False, na_rep='n/a')
+        self._results['confounds_file'] = out_file
+        self._results['confounds_metadata'] = metadata
+        return runtime
+
+
+def _read_confounds(in_file, n_volumes, repetition_time):
+    """Read one rapidtide time series and return its columns, one value per volume.
+
+    rapidtide writes headerless TSVs, with the column names, sampling frequency and
+    start time in the sidecar. A series sampled once per volume, but padded before and
+    after the scan (as the lagged-timecourse generator is), is cropped to the scan.
+    """
+    import json
+    import os
+    import re
+
+    import numpy as np
+
+    match = re.search(r'_desc-([A-Za-z0-9]+)_timeseries\.tsv(\.gz)?$', in_file)
+    if not match or match.group(1) not in RAPIDTIDE_CONFOUNDS or not os.path.isfile(in_file):
+        return {}
+
+    column_map = RAPIDTIDE_CONFOUNDS[match.group(1)]
+    sidecar = re.sub(r'\.tsv(\.gz)?$', '.json', in_file)
+    with open(sidecar) as fobj:
+        meta = json.load(fobj)
+
+    data = np.loadtxt(in_file, ndmin=2)
+    if data.shape[0] != n_volumes:
+        freq = float(meta.get('SamplingFrequency', 0))
+        if not np.isclose(freq * repetition_time, 1, rtol=1e-3):
+            raise ValueError(
+                f'{os.path.basename(in_file)} has {data.shape[0]} rows at {freq} Hz, '
+                f'which cannot be matched to {n_volumes} volumes with a TR of {repetition_time} s'
+            )
+
+        first = int(round(-float(meta.get('StartTime', 0)) * freq))
+        if first < 0 or first + n_volumes > data.shape[0]:
+            raise ValueError(
+                f'{os.path.basename(in_file)} does not cover all {n_volumes} volumes of the scan'
+            )
+
+        data = data[first : first + n_volumes]
+
+    names = meta.get('Columns') or [f'column{i}' for i in range(data.shape[1])]
+    out = {}
+    for i_col, column in enumerate(names):
+        for pattern, (template, description) in column_map.items():
+            col_match = re.fullmatch(pattern, column)
+            if not col_match:
+                continue
+
+            if template is not None:
+                fields = col_match.groupdict()
+                if 'region' in fields:
+                    region, region_name = REGIONS.get(
+                        fields['region'],
+                        (fields['region'].lower(), fields['region']),
+                    )
+                    fields = {'region': region, 'region_name': region_name}
+
+                out[template.format(**fields)] = (data[:, i_col], description.format(**fields))
+
+            break
+
+    return out

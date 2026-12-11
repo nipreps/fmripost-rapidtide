@@ -44,7 +44,7 @@ from packaging.version import Version
 
 from fmripost_rapidtide import config
 from fmripost_rapidtide.utils.collect import FC_INFLATION_SPACE
-from fmripost_rapidtide.utils.utils import _get_wf_name
+from fmripost_rapidtide.utils.utils import _get_wf_name, list_to_str
 
 
 def init_fmripost_rapidtide_wf():
@@ -281,6 +281,7 @@ Functional data postprocessing
                 ('outputnode.lagtcgenerator', 'inputnode.lagtcgenerator'),
                 ('outputnode.valid_mask', 'inputnode.valid_mask'),
                 ('outputnode.runoptions', 'inputnode.runoptions'),
+                ('outputnode.timeseries', 'inputnode.timeseries'),
                 ('outputnode.bold_native', 'inputnode.bold'),
                 ('outputnode.bold_mask_native', 'inputnode.bold_mask'),
             ]),
@@ -589,6 +590,7 @@ def init_fit_single_run_wf(*, run: RunSetup):
                 'lagtcgenerator',
                 'valid_mask',
                 'runoptions',
+                'timeseries',
             ],
         ),
         name='outputnode',
@@ -647,6 +649,7 @@ def init_fit_single_run_wf(*, run: RunSetup):
             ('outputnode.lagtcgenerator', 'lagtcgenerator'),
             ('outputnode.valid_mask', 'valid_mask'),
             ('outputnode.runoptions', 'runoptions'),
+            ('outputnode.timeseries', 'timeseries'),
         ]),
     ])  # fmt:skip
 
@@ -678,6 +681,7 @@ def init_denoise_single_run_wf(*, run: RunSetup):
     from niworkflows.engine.workflows import LiterateWorkflow as Workflow
 
     from fmripost_rapidtide.interfaces.bids import DerivativesDataSink
+    from fmripost_rapidtide.interfaces.confounds import RapidtideConfounds
     from fmripost_rapidtide.interfaces.rapidtide import RetroRegress
     from fmripost_rapidtide.utils.collect import template_key
     from fmripost_rapidtide.utils.planning import SpacePlan, space_kind
@@ -707,6 +711,7 @@ def init_denoise_single_run_wf(*, run: RunSetup):
                 'skip_vols',
                 'valid_mask',
                 'runoptions',
+                'timeseries',
             ],
         ),
         name='inputnode',
@@ -731,24 +736,25 @@ def init_denoise_single_run_wf(*, run: RunSetup):
     # Where denoising removed signal, over the BOLD reference
     passband = _passband()
     band = f'{passband[0]:g}-{passband[1]:g} Hz' if passband else 'in-band'
-    # A few voxels have extreme variance changes, so that map's color scale is limited
-    # to the 98th percentile of the absolute change
+    # A few voxels have extreme values in both maps, so their color scales are limited
+    # to the 98th percentile of the absolute values
     denoising_maps = {
         'variancechange': [
             'lfovariancechange',
             'RdBu_r',
             f'Change in {band} variance (%)',
-            98,
+            False,
         ],
-        'r2map': ['lfor2', 'hot', 'Variance explained by the sLFO (R\u00b2)', None],
+        'r2map': ['lfor2', 'hot', 'Variance explained by the sLFO (R\u00b2)', True],
     }
-    for output, (metric, cmap, xlabel, vmax_percentile) in denoising_maps.items():
+    for output, (metric, cmap, xlabel, nonnegative) in denoising_maps.items():
         map_report_wf = init_rapidtide_map_reporting_wf(
             title=xlabel,
             metric=metric,
             cmap=cmap,
             xlabel=xlabel,
-            vmax_percentile=vmax_percentile,
+            vmax_percentile=98,
+            nonnegative=nonnegative,
             name=f'{output}_report_wf',
         )
         map_report_wf.inputs.inputnode.boldref = run_inputs.boldrefs['run']
@@ -757,16 +763,57 @@ def init_denoise_single_run_wf(*, run: RunSetup):
             (denoise_bold, map_report_wf, [(output, 'inputnode.in_file')]),
         ])  # fmt:skip
 
+    # rapidtide's per-volume time series, in one confounds file
+    collect_timeseries = pe.Node(
+        niu.Function(function=_flatten_timeseries),
+        name='collect_timeseries',
+        run_without_submitting=True,
+    )
+    rapidtide_confounds = pe.Node(
+        RapidtideConfounds(
+            n_volumes=run.n_volumes,
+            repetition_time=run.metadata['RepetitionTime'],
+        ),
+        name='rapidtide_confounds',
+    )
+    ds_confounds = pe.Node(
+        DerivativesDataSink(desc='confounds', suffix='timeseries', extension='.tsv'),
+        name='ds_confounds',
+        run_without_submitting=True,
+    )
+    workflow.connect([
+        (inputnode, collect_timeseries, [('timeseries', 'fit_timeseries')]),
+        (denoise_bold, collect_timeseries, [
+            ('regionalpostfilter', 'regionalpostfilter'),
+            ('noiseremoved', 'noiseremoved'),
+        ]),
+        (collect_timeseries, rapidtide_confounds, [('out', 'in_files')]),
+        (rapidtide_confounds, ds_confounds, [
+            ('confounds_file', 'in_file'),
+            ('confounds_metadata', 'meta_dict'),
+        ]),
+    ])  # fmt:skip
+
     def _warp(bold_type, space_plan):
-        """Resample the preprocessed or denoised series and the brain mask to a space."""
+        """Resample the preprocessed or denoised series and the brain mask to a space.
+
+        The denoised series is resampled with the delay map.
+        """
+        maps = ('delay_map',) if bold_type == 'denoised' else ()
         warp_wf = init_warp_boldref_series_wf(
             run_inputs=run_inputs,
             plan=space_plan,
             target=get_target_grid(space_plan, run_inputs),
             n_volumes=run.n_volumes,
+            maps=maps,
             name=f'warp_{bold_type}_to_{_space_slug(space_plan)}_wf',
         )
-        workflow.connect([(inputnode, warp_wf, [('bold_mask', 'inputnode.bold_mask')])])
+        workflow.connect([
+            (inputnode, warp_wf, [
+                ('bold_mask', 'inputnode.bold_mask'),
+                *[(map_name, f'inputnode.{map_name}') for map_name in maps],
+            ]),
+        ])  # fmt:skip
         if bold_type == 'preprocessed':
             workflow.connect([(inputnode, warp_wf, [('bold', 'inputnode.bold')])])
         else:
@@ -798,19 +845,32 @@ def init_denoise_single_run_wf(*, run: RunSetup):
             continue
 
         denoised_warps[space_plan.key] = _warp('denoised', space_plan)
+        ds_delay_map = pe.Node(
+            DerivativesDataSink(
+                compress=True,
+                desc='delay',
+                suffix='boldmap',
+                **space_plan.entities,
+            ),
+            name=f'ds_delay_map_{_space_slug(space_plan)}',
+            run_without_submitting=True,
+        )
         workflow.connect([
             (denoised_warps[space_plan.key], ds_denoised_bold, [('outputnode.bold', 'in_file')]),
+            (denoised_warps[space_plan.key], ds_delay_map, [('outputnode.delay_map', 'in_file')]),
+            (inputnode, ds_delay_map, [(('delay_map', _sidecar), 'meta_dict')]),
         ])  # fmt:skip
 
     resampled = [space_plan.key for space_plan in run.outputs if space_plan.kind != 'func']
     if resampled:
         workflow.__postdesc__ += (
-            f'The denoised BOLD series was resampled to {", ".join(resampled)} '
-            "with *fMRIPrep*'s coregistration and normalization transforms.\n"
+            f'The denoised BOLD series and the delay map were resampled to '
+            f"{list_to_str(resampled)} with *fMRIPrep*'s coregistration and "
+            'normalization transforms.\n'
         )
 
     # Generate voxel-wise regressors file(s)
-    # TODO: Warp delay map to target spaces and generate voxelwise regressor files from those
+    # TODO: Generate voxelwise regressor files in the output spaces from the warped delay maps
     rapidtide_confounds_wf = init_rapidtide_confounds_wf(
         bold_file=run.name_source,
         metadata={},
@@ -887,6 +947,7 @@ def init_warp_boldref_series_wf(
     plan,
     target,
     n_volumes,
+    maps=(),
     name='warp_boldref_series_wf',
 ):
     """Resample a BOLD series and its mask from the run's BOLD reference to a space.
@@ -901,6 +962,8 @@ def init_warp_boldref_series_wf(
         BOLD series in the run's BOLD reference space.
     bold_mask
         Brain mask in the run's BOLD reference space.
+    <map>
+        For each name in ``maps``, a 3D map in the run's BOLD reference space.
 
     Outputs
     -------
@@ -908,6 +971,8 @@ def init_warp_boldref_series_wf(
         BOLD series in the target space.
     bold_mask
         Brain mask in the target space.
+    <map>
+        For each name in ``maps``, the map in the target space (linear interpolation).
 
     """
     import nibabel as nb
@@ -921,8 +986,9 @@ def init_warp_boldref_series_wf(
     )
 
     workflow = Workflow(name=name)
-    inputnode = pe.Node(niu.IdentityInterface(fields=['bold', 'bold_mask']), name='inputnode')
-    outputnode = pe.Node(niu.IdentityInterface(fields=['bold', 'bold_mask']), name='outputnode')
+    fields = ['bold', 'bold_mask', *maps]
+    inputnode = pe.Node(niu.IdentityInterface(fields=fields), name='inputnode')
+    outputnode = pe.Node(niu.IdentityInterface(fields=fields), name='outputnode')
 
     transforms = list(run_inputs.coreg_chain)
     if plan.kind == 'template':
@@ -949,6 +1015,13 @@ def init_warp_boldref_series_wf(
         NiPostResampleImage(transforms=transforms, order=0),
         name='resample_mask',
     )
+    resample_maps = {
+        map_name: pe.Node(
+            NiPostResampleImage(transforms=transforms, order=1),
+            name=f'resample_{map_name}',
+        )
+        for map_name in maps
+    }
 
     if target.keep_native:
         from niworkflows.interfaces.nibabel import GenerateSamplingReference
@@ -967,12 +1040,12 @@ def init_warp_boldref_series_wf(
             gen_ref.inputs.fov_mask = target.fov_mask
 
         workflow.connect([
-            (gen_ref, resample, [('out_file', 'target_ref')]),
-            (gen_ref, resample_mask, [('out_file', 'target_ref')]),
+            (gen_ref, node, [('out_file', 'target_ref')])
+            for node in (resample, resample_mask, *resample_maps.values())
         ])  # fmt:skip
     else:
-        resample.inputs.target_ref = target.fixed_image
-        resample_mask.inputs.target_ref = target.fixed_image
+        for node in (resample, resample_mask, *resample_maps.values()):
+            node.inputs.target_ref = target.fixed_image
 
     workflow.connect([
         (inputnode, resample, [('bold', 'bold_file')]),
@@ -980,6 +1053,11 @@ def init_warp_boldref_series_wf(
         (resample, outputnode, [('out_file', 'bold')]),
         (resample_mask, outputnode, [('out_file', 'bold_mask')]),
     ])  # fmt:skip
+    for map_name, resample_map in resample_maps.items():
+        workflow.connect([
+            (inputnode, resample_map, [(map_name, 'in_file')]),
+            (resample_map, outputnode, [('out_file', map_name)]),
+        ])  # fmt:skip
 
     return workflow
 
@@ -1027,7 +1105,7 @@ def _init_space_buffers(
     if collected:
         workflow.__desc__ += (
             'Preprocessed BOLD series and brain masks were collected from *fMRIPrep* in '
-            f'{", ".join(space_plan.key for space_plan in collected)}.\n'
+            f'{list_to_str([space_plan.key for space_plan in collected])}.\n'
         )
 
     if not plan.generated:
@@ -1341,3 +1419,22 @@ def get_nss(confounds_file):
         dummy_scans = int(dummy_scans[-1] + 1)
 
     return dummy_scans
+
+
+def _flatten_timeseries(fit_timeseries, regionalpostfilter, noiseremoved):
+    """Gather the fit's and the denoising step's time series into one list."""
+    return [*fit_timeseries, regionalpostfilter, noiseremoved]
+
+
+def _sidecar(in_file):
+    """Load the JSON sidecar of a NIfTI file, or return an empty dictionary."""
+    import json
+    import os
+    import re
+
+    sidecar = re.sub(r'\.nii(\.gz)?$', '.json', in_file)
+    if not os.path.isfile(sidecar):
+        return {}
+
+    with open(sidecar) as fobj:
+        return json.load(fobj)

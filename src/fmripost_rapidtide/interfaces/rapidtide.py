@@ -340,6 +340,15 @@ class _RapidtideOutputSpec(TraitedSpec):
     initialregressor_json = File(exists=True, desc='Initial probe regressor metadata')
     passregressors = File(exists=True, desc='Probe regressor in each pass')
     passregressors_json = File(exists=True, desc='Probe regressor in each pass, metadata')
+    movingregressor = File(exists=True, desc='Probe regressor in each pass, at each volume')
+    refinedmovingregressor = File(
+        exists=True,
+        desc='Refined probe regressor after each pass, at each volume',
+    )
+    regionalprefilter = File(
+        exists=True,
+        desc='Mean band-pass filtered signal in each tissue, before denoising',
+    )
     runoptions = File(exists=True, desc='Run options json (XXX_desc-runoptions_info.json)')
 
 
@@ -372,6 +381,13 @@ class Rapidtide(CommandLine):
         outputs['passregressors_json'] = (
             f'{prefix}_desc-oversampledmovingregressor_timeseries.json'
         )
+        # Per-volume time series, for the confounds file (each has a JSON sidecar)
+        for output, desc in (
+            ('movingregressor', 'movingregressor'),
+            ('refinedmovingregressor', 'refinedmovingregressor'),
+            ('regionalprefilter', 'regionalprefilter'),
+        ):
+            outputs[output] = f'{prefix}_desc-{desc}_timeseries.tsv.gz'
         outputs['runoptions'] = f'{prefix}_desc-runoptions_info.json'
         outputs['prefix'] = self.inputs.prefix
         outputs['rapidtide_dir'] = os.getcwd()
@@ -538,6 +554,14 @@ class _RetroRegressOutputSpec(TraitedSpec):
     variancechange_json = File(exists=True, desc='Variance change map metadata')
     r2map = File(exists=True, desc='Variance explained by the sLFO regressors (R squared)')
     r2map_json = File(exists=True, desc='R squared map metadata')
+    regionalpostfilter = File(
+        exists=True,
+        desc='Mean band-pass filtered signal in each tissue, after denoising',
+    )
+    noiseremoved = File(
+        exists=True,
+        desc='Variance, across voxels, of the signal removed at each volume',
+    )
 
 
 class RetroRegress(CommandLine):
@@ -563,4 +587,12 @@ class RetroRegress(CommandLine):
         )
         outputs['r2map'] = os.path.join(out_dir, f'{prefix}_desc-lfofilterR2_map.nii.gz')
         outputs['r2map_json'] = os.path.join(out_dir, f'{prefix}_desc-lfofilterR2_map.json')
+        outputs['regionalpostfilter'] = os.path.join(
+            out_dir,
+            f'{prefix}_desc-regionalpostfilter_timeseries.tsv.gz',
+        )
+        outputs['noiseremoved'] = os.path.join(
+            out_dir,
+            f'{prefix}_desc-lfofilterNoiseRemoved_timeseries.tsv.gz',
+        )
         return outputs
