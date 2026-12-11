@@ -18,18 +18,18 @@ classifiers = [
 ]
 dependencies = [
   "acres",
-  "fmriprep @ git+https://github.com/nipreps/fmriprep.git@main",
+  "fmriprep >= 26.0.0rc1",
   "codecarbon >= 2",
   "matplotlib >= 3.10",
   "migas >= 0.4.0",
   "msgspec",
   "nibabel >= 5.3",
   "nilearn >= 0.12.1",
-  "nipost[bids] >= 0.2",
+  "nipost[bids] >= 0.4",
   "nipype >= 1.12.0",
-  "nireports @ git+https://github.com/nipreps/nireports.git@main",
+  "nireports >= 26.1.0",
   "nitransforms >= 25.0.1",
-  "niworkflows @ git+https://github.com/nipreps/niworkflows.git@main",
+  "niworkflows >= 1.17.0",
   "numpy >= 2.2",
   "packaging >= 24.2",
   "pandas >= 2.3",
@@ -39,11 +39,11 @@ dependencies = [
   "rapidtide == 3.2.0",
   "requests >= 2.32.4",
   "scipy >= 1.15",
-  "sdcflows @ git+https://github.com/nipreps/sdcflows.git@main",
+  "sdcflows >= 2.18.0",
   "seaborn",
   # sentry-sdk 3.0 removed configure_scope, which cli/run.py uses
   "sentry-sdk >= 2.0, < 3",
-  "smriprep @ git+https://github.com/nipreps/smriprep.git@main",
+  "smriprep >= 0.21.0",
   "templateflow >= 25.0",
   "toml >= 0.10",
   "typer",
@@ -85,9 +85,6 @@ Source = "https://github.com/nipreps/fmripost-rapidtide"
 
 [project.scripts]
 fmripost-rapidtide = "fmripost_rapidtide.cli.run:main"
-
-[tool.hatch.metadata]
-allow-direct-references = true
 
 [tool.hatch.version]
 source = "vcs"
@@ -214,4 +211,6 @@ markers = [
 ]
 env = [
     "RUNNING_PYTEST = 1",
+    # Released fMRIPrep reroutes warnings.warn to logging unless in development mode
+    "FMRIPREP_DEV = 1",
 ]
