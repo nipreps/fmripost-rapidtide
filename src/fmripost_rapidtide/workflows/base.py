@@ -686,7 +686,8 @@ def init_denoise_single_run_wf(*, run: RunSetup):
         init_carpetplot_wf,
         init_denoising_confounds_wf,
     )
-    from fmripost_rapidtide.workflows.rapidtide import init_rapidtide_confounds_wf
+    from fmripost_rapidtide.workflows.outputs import init_rapidtide_map_reporting_wf
+    from fmripost_rapidtide.workflows.rapidtide import _passband, init_rapidtide_confounds_wf
     from fmripost_rapidtide.workflows.resampling import get_target_grid
 
     run_inputs = run.run_inputs
@@ -726,6 +727,27 @@ def init_denoise_single_run_wf(*, run: RunSetup):
             ('rapidtide_root', 'datafileroot'),
         ]),
     ])  # fmt:skip
+
+    # Where denoising removed signal, over the BOLD reference
+    passband = _passband()
+    band = f'{passband[0]:g}-{passband[1]:g} Hz' if passband else 'in-band'
+    denoising_maps = {
+        'variancechange': ['lfovariancechange', 'RdBu_r', f'Change in {band} variance (%)'],
+        'r2map': ['lfor2', 'hot', 'Variance explained by the sLFO (R\u00b2)'],
+    }
+    for output, (metric, cmap, xlabel) in denoising_maps.items():
+        map_report_wf = init_rapidtide_map_reporting_wf(
+            title=xlabel,
+            metric=metric,
+            cmap=cmap,
+            xlabel=xlabel,
+            name=f'{output}_report_wf',
+        )
+        map_report_wf.inputs.inputnode.boldref = run_inputs.boldrefs['run']
+        workflow.connect([
+            (inputnode, map_report_wf, [('valid_mask', 'inputnode.mask')]),
+            (denoise_bold, map_report_wf, [(output, 'inputnode.in_file')]),
+        ])  # fmt:skip
 
     def _warp(bold_type, space_plan):
         """Resample the preprocessed or denoised series and the brain mask to a space."""

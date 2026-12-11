@@ -334,6 +334,12 @@ class _RapidtideOutputSpec(TraitedSpec):
         desc='Correlation width map sidecar file (usually called XXX_desc-maxwidth_map.json)',
     )
     maskfile = File(exists=True, desc='Mask file (usually called XXX_desc-corrfit_mask.nii.gz)')
+    initialregressor = File(
+        exists=True, desc='Initial probe regressor, before and after filtering'
+    )
+    initialregressor_json = File(exists=True, desc='Initial probe regressor metadata')
+    passregressors = File(exists=True, desc='Probe regressor in each pass')
+    passregressors_json = File(exists=True, desc='Probe regressor in each pass, metadata')
     runoptions = File(exists=True, desc='Run options json (XXX_desc-runoptions_info.json)')
 
 
@@ -360,6 +366,12 @@ class Rapidtide(CommandLine):
         outputs['correlationwidthmap'] = f'{prefix}_desc-maxwidth_map.nii.gz'
         outputs['correlationwidthmap_json'] = f'{prefix}_desc-maxwidth_map.json'
         outputs['maskfile'] = f'{prefix}_desc-corrfit_mask.nii.gz'
+        outputs['initialregressor'] = f'{prefix}_desc-initialmovingregressor_timeseries.tsv.gz'
+        outputs['initialregressor_json'] = f'{prefix}_desc-initialmovingregressor_timeseries.json'
+        outputs['passregressors'] = f'{prefix}_desc-oversampledmovingregressor_timeseries.tsv.gz'
+        outputs['passregressors_json'] = (
+            f'{prefix}_desc-oversampledmovingregressor_timeseries.json'
+        )
         outputs['runoptions'] = f'{prefix}_desc-runoptions_info.json'
         outputs['prefix'] = self.inputs.prefix
         outputs['rapidtide_dir'] = os.getcwd()
@@ -524,6 +536,8 @@ class _RetroRegressOutputSpec(TraitedSpec):
     denoised_json = File(exists=True, desc='Denoised time series metadata')
     variancechange = File(exists=True, desc='Variance change map')
     variancechange_json = File(exists=True, desc='Variance change map metadata')
+    r2map = File(exists=True, desc='Variance explained by the sLFO regressors (R squared)')
+    r2map_json = File(exists=True, desc='R squared map metadata')
 
 
 class RetroRegress(CommandLine):
@@ -547,4 +561,6 @@ class RetroRegress(CommandLine):
         outputs['variancechange_json'] = os.path.join(
             out_dir, f'{prefix}_desc-lfofilterInbandVarianceChange_map.json'
         )
+        outputs['r2map'] = os.path.join(out_dir, f'{prefix}_desc-lfofilterR2_map.nii.gz')
+        outputs['r2map_json'] = os.path.join(out_dir, f'{prefix}_desc-lfofilterR2_map.json')
         return outputs

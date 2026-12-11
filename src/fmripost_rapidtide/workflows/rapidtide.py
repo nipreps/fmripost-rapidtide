@@ -93,6 +93,7 @@ def init_rapidtide_fit_wf(
     from fmripost_rapidtide.interfaces.bids import DerivativesDataSink
     from fmripost_rapidtide.interfaces.nilearn import SplitDseg
     from fmripost_rapidtide.interfaces.rapidtide import Rapidtide
+    from fmripost_rapidtide.interfaces.reportlets import RegressorPlotRPT
     from fmripost_rapidtide.workflows.outputs import init_rapidtide_map_reporting_wf
 
     workflow = Workflow(name=_get_wf_name(bold_file, 'rapidtide'))
@@ -278,16 +279,27 @@ def init_rapidtide_fit_wf(
     ])  # fmt:skip
 
     map_dict = {
-        'maxtimemap': ['Delay Map', 'delay', 'viridis'],
-        'strengthmap': ['Strength Map', 'strength', 'hot'],
-        'delayrankordermap': ['Delay Rank Order Map', 'timepercentile', 'viridis'],
-        'correlationwidthmap': ['Correlation Width Map', 'maxwidth', 'plasma'],
+        'maxtimemap': ['Delay Map', 'delay', 'viridis', 'Delay (s)'],
+        'strengthmap': ['Strength Map', 'strength', 'hot', 'Maximum correlation'],
+        'delayrankordermap': [
+            'Delay Rank Order Map',
+            'timepercentile',
+            'viridis',
+            'Percentile of the delay',
+        ],
+        'correlationwidthmap': [
+            'Correlation Width Map',
+            'maxwidth',
+            'plasma',
+            'Width of the correlation peak (s)',
+        ],
     }
-    for image, (title, metric, cmap) in map_dict.items():
+    for image, (title, metric, cmap, xlabel) in map_dict.items():
         report_wf = init_rapidtide_map_reporting_wf(
             title=title,
             metric=metric,
             cmap=cmap,
+            xlabel=xlabel,
             name=f'{image}_report_wf',
         )
         workflow.connect([
@@ -297,6 +309,26 @@ def init_rapidtide_fit_wf(
                 ('maskfile', 'inputnode.mask'),
             ]),
         ])  # fmt:skip
+
+    passband = _passband()
+    plot_regressor = pe.Node(
+        RegressorPlotRPT(**({'passband': passband} if passband else {})),
+        name='plot_regressor',
+    )
+    ds_report_regressor = pe.Node(
+        DerivativesDataSink(desc='regressor', suffix='bold'),
+        name='ds_report_regressor',
+        run_without_submitting=True,
+    )
+    workflow.connect([
+        (rapidtide, plot_regressor, [
+            ('initialregressor', 'initial_regressor'),
+            ('initialregressor_json', 'initial_regressor_json'),
+            ('passregressors', 'pass_regressors'),
+            ('passregressors_json', 'pass_regressors_json'),
+        ]),
+        (plot_regressor, ds_report_regressor, [('out_report', 'in_file')]),
+    ])  # fmt:skip
 
     return workflow
 
@@ -553,6 +585,16 @@ FILTER_BANDS = {
     'resp': (0.2, 0.5),
     'cardiac': (0.66, 3.0),
 }
+
+
+def _passband() -> tuple[float, float] | None:
+    """Return the passband of rapidtide's filter, in Hz, or None if it is unknown."""
+    workflow = config.workflow
+    if workflow.filterfreqs:
+        low, high = (float(freq) for freq in workflow.filterfreqs)
+        return (low, high)
+
+    return FILTER_BANDS.get(workflow.filterband)
 
 
 def _describe_rapidtide() -> str:

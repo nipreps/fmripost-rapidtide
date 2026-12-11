@@ -148,18 +148,27 @@ def init_rapidtide_map_reporting_wf(
     title: str,
     metric: str,
     cmap: str = 'viridis',
+    xlabel: str = 'Value',
+    mask_label: str = 'Fitted voxels',
     name: str = 'rapidtide_map_reporting_wf',
 ):
     """Generate rapidtide map reports.
 
-    This workflow generates a histogram of values (in seconds) in the valid mask.
+    This workflow plots a map over the BOLD reference, and a histogram of its values
+    within the mask.
 
     Parameters
     ----------
-    mem_gb : :obj:`float`
-        Size of BOLD file in GB
-    omp_nthreads : :obj:`int`
-        Maximum number of threads an individual process may use
+    title : :obj:`str`
+        Name of the map
+    metric : :obj:`str`
+        ``desc`` entity of the figures
+    cmap : :obj:`str`
+        Colormap of the map
+    xlabel : :obj:`str`
+        What the map's values are, with their units, for the histogram's axis
+    mask_label : :obj:`str`
+        What the voxels in the mask are, for the histogram's legend
     name : :obj:`str`
         Name of workflow (default: ``rapidtide_map_reporting_wf``)
 
@@ -185,7 +194,8 @@ def init_rapidtide_map_reporting_wf(
     )
 
     histogram = pe.Node(
-        LabeledHistogram(mapping={1: 'Gray matter'}, xlabel='T2* (s)'), name='histogram'
+        LabeledHistogram(mapping={1: mask_label}, xlabel=xlabel),
+        name='histogram',
     )
     workflow.connect([
         (inputnode, histogram, [

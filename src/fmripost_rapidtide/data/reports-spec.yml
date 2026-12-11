@@ -10,22 +10,52 @@ sections:
   reportlets:
   - bids: {datatype: figures, desc: summary, suffix: bold}
   - bids: {datatype: figures, desc: validation, suffix: bold}
+  - bids: {datatype: figures, desc: regressor, suffix: bold}
+    title: sLFO regressor
+    caption: Left, rapidtide's probe regressor, the estimate of the systemic low-frequency
+      oscillation (sLFO), z-scored. The initial regressor is the mean gray-matter signal,
+      before (gray) and after (orange) band-pass filtering; each later pass (blue, darker
+      for later passes) realigns the voxels' signals by their delays and averages them.
+      The passes should converge on a smooth signal without large spikes.
+      Right, the power spectrum of each, scaled to a peak of 1, with the filter's passband shaded.
   - bids: {datatype: figures, desc: delay, suffix: boldmap}
-    caption: The map of estimated delays, in seconds, of the sLFO signal,
-      overlaid on the reference EPI.
-      The mask of valid voxels appears as a red contour.
+    title: Delay
+    caption: The delay, in seconds, of the sLFO in each voxel relative to the probe regressor,
+      overlaid on the BOLD reference, in voxels where the correlation could be fit.
+      Positive delays mean that the sLFO arrives later than in the regressor.
+  - bids: {datatype: figures, desc: delayhist, suffix: boldmap}
+    caption: Distribution of the delays across the fitted voxels.
   - bids: {datatype: figures, desc: strength, suffix: boldmap}
-    caption: The map of estimated signal strengths, in arbitrary units, of the sLFO signal,
-      overlaid on the reference EPI.
-      The mask of valid voxels appears as a red contour.
+    title: Correlation strength
+    caption: The maximum correlation between each voxel's signal and the delayed probe regressor,
+      overlaid on the BOLD reference, in voxels where the correlation could be fit.
+  - bids: {datatype: figures, desc: strengthhist, suffix: boldmap}
+    caption: Distribution of the maximum correlations across the fitted voxels.
   - bids: {datatype: figures, desc: timepercentile, suffix: boldmap}
-    caption: The map of the percentile rank of each voxel's delay,
-      overlaid on the reference EPI.
-      The mask of valid voxels appears as a red contour.
+    title: Delay percentile
+    caption: The percentile rank of each voxel's delay among the fitted voxels,
+      overlaid on the BOLD reference.
+  - bids: {datatype: figures, desc: timepercentilehist, suffix: boldmap}
+    caption: Distribution of the delay percentiles across the fitted voxels (close to uniform by design).
   - bids: {datatype: figures, desc: maxwidth, suffix: boldmap}
-    caption: The map of the width of the correlation peak from estimating the sLFO signal delay,
-      overlaid on the reference EPI.
-      The mask of valid voxels appears as a red contour.
+    title: Correlation peak width
+    caption: The width, in seconds, of the correlation peak used to estimate each voxel's delay,
+      overlaid on the BOLD reference. Wide peaks mean the delay is less certain.
+  - bids: {datatype: figures, desc: maxwidthhist, suffix: boldmap}
+    caption: Distribution of the correlation peak widths across the fitted voxels.
+  - bids: {datatype: figures, desc: lfovariancechange, suffix: boldmap}
+    title: Variance removed by denoising
+    caption: The percent change in each voxel's variance within the filter's passband after
+      the delayed sLFO regressors were removed, overlaid on the BOLD reference.
+      Negative values (blue) mean that denoising reduced the variance.
+  - bids: {datatype: figures, desc: lfovariancechangehist, suffix: boldmap}
+    caption: Distribution of the variance change across the fitted voxels.
+  - bids: {datatype: figures, desc: lfor2, suffix: boldmap}
+    title: Variance explained by the sLFO
+    caption: The proportion of each voxel's variance explained by its delayed sLFO regressor
+      (R squared of the denoising fit), overlaid on the BOLD reference.
+  - bids: {datatype: figures, desc: lfor2hist, suffix: boldmap}
+    caption: Distribution of R squared across the fitted voxels.
   - bids: {datatype: figures, desc: preprocCarpetplot, suffix: bold}
     title: Preprocessed BOLD
     caption: Carpet plot of the preprocessed BOLD series before rapidtide denoising,
