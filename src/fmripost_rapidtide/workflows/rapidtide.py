@@ -640,7 +640,7 @@ def _describe_rapidtide() -> str:
     significance = ''
     if workflow.numnull:
         significance = (
-            ' The significance threshold of the correlations was estimated '
+            'The significance threshold of the correlations was estimated '
             f'from {workflow.numnull} null correlations [@rapidtide_hocke2016].'
         )
 
