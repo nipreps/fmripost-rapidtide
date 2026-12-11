@@ -96,9 +96,7 @@ def init_rapidtide_fit_wf(
     from fmripost_rapidtide.workflows.outputs import init_rapidtide_map_reporting_wf
 
     workflow = Workflow(name=_get_wf_name(bold_file, 'rapidtide'))
-    workflow.__postdesc__ = """\
-Identification and removal of traveling wave artifacts was performed using rapidtide.
-"""
+    workflow.__postdesc__ = _describe_rapidtide()
 
     inputnode = pe.Node(
         niu.IdentityInterface(
@@ -545,3 +543,83 @@ def _combine_prefix(in1, in2):
     import os
 
     return os.path.join(in1, in2)
+
+
+#: Passbands of rapidtide's named filter bands, in Hz (from ``rapidtide --help``)
+FILTER_BANDS = {
+    'vlf': (0.0, 0.009),
+    'lfo': (0.01, 0.15),
+    'lfo_legacy': (0.01, 0.15),
+    'resp': (0.2, 0.5),
+    'cardiac': (0.66, 3.0),
+}
+
+
+def _describe_rapidtide() -> str:
+    """Describe the rapidtide analysis, with the settings in effect, for the boilerplate."""
+    from rapidtide import __version__ as rapidtide_version
+
+    workflow = config.workflow
+    if workflow.filterfreqs:
+        low, high = (float(freq) for freq in workflow.filterfreqs)
+        band = f'band-pass filtered to {low:g}-{high:g} Hz'
+    elif workflow.filterband in (None, 'None'):
+        band = 'not band-pass filtered'
+    elif workflow.filterband in FILTER_BANDS:
+        low, high = FILTER_BANDS[workflow.filterband]
+        band = f'band-pass filtered to {low:g}-{high:g} Hz (the "{workflow.filterband}" band)'
+    else:
+        band = f'band-pass filtered to rapidtide\'s "{workflow.filterband}" band'
+
+    if workflow.spatialfilt is None or workflow.spatialfilt < 0:
+        smoothing = (
+            'smoothed with a Gaussian kernel whose sigma was half the mean voxel size, and '
+        )
+    elif workflow.spatialfilt > 0:
+        smoothing = f'smoothed with a Gaussian kernel (sigma = {workflow.spatialfilt:g} mm), and '
+    else:
+        smoothing = ''
+
+    if workflow.fixdelay is not None:
+        delays = f'The delay of every voxel was fixed to {workflow.fixdelay:g} s.'
+    else:
+        lags = ''
+        if workflow.searchrange:
+            lagmin, lagmax = (float(lag) for lag in workflow.searchrange)
+            lags = f', between {lagmin:g} and {lagmax:g} s,'
+
+        delays = (
+            f'The delay of the sLFO in each voxel was estimated as the lag{lags} '
+            'of the peak of the cross-correlation '
+            "between the sLFO regressor and the voxel's time series "
+            '[@rapidtide_riptide; @rapidtide_tong2019].'
+        )
+
+    significance = ''
+    if workflow.numnull:
+        significance = (
+            ' The significance threshold of the correlations was estimated '
+            f'from {workflow.numnull} null correlations [@rapidtide_hocke2016].'
+        )
+
+    derivs = ''
+    if workflow.regressderivs:
+        derivs = f', with its temporal derivatives up to order {workflow.regressderivs},'
+
+    return f"""\
+Systemic low-frequency oscillations (sLFOs) of the blood oxygenation signal
+were characterized and removed with *rapidtide* {rapidtide_version} [@rapidtide],
+in the BOLD reference space of each run.
+The six head-motion parameters estimated by *fMRIPrep*, and their temporal derivatives,
+were regressed out of the BOLD series, which was then {smoothing}{band}.
+Analyses were restricted to *fMRIPrep*'s brain mask, and gray-matter,
+white-matter and CSF masks were derived from *fMRIPrep*'s anatomical segmentation,
+resampled to the BOLD reference.
+The initial sLFO regressor was the mean signal of gray-matter voxels.
+{delays}
+The regressor was then refined by realigning the voxels' time series by their delays
+and combining them, and the delays were estimated again from the refined regressor.
+{significance}
+The delayed sLFO regressor{derivs} was regressed out of the time series of each voxel
+with *rapidtide*'s `retroregress` [@rapidtide_erdogan2016].
+"""

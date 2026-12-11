@@ -171,6 +171,14 @@ class _FCInflationPlotInputSpecRPT(BaseInterfaceInputSpec):
         mandatory=True,
         desc='FC inflation time series',
     )
+    repetition_time = traits.Float(
+        desc='Repetition time, in seconds, to plot the windows in seconds',
+    )
+    window = traits.Float(
+        21.6,
+        usedefault=True,
+        desc='Length of the sliding windows, in seconds',
+    )
     out_report = File(
         'fcinflation_reportlet.svg',
         usedefault=True,
@@ -186,7 +194,7 @@ class _FCInflationPlotOutputSpecRPT(TraitedSpec):
 
 
 class FCInflationPlotRPT(SimpleInterface):
-    """Create a reportlet for Rapidtide outputs."""
+    """Plot functional connectivity inflation over the scan, before and after denoising."""
 
     input_spec = _FCInflationPlotInputSpecRPT
     output_spec = _FCInflationPlotOutputSpecRPT
@@ -195,30 +203,57 @@ class FCInflationPlotRPT(SimpleInterface):
         import matplotlib.pyplot as plt
         import numpy as np
         import pandas as pd
-        import seaborn as sns
-
-        sns.set_theme(style='whitegrid')
 
         out_file = os.path.abspath(self.inputs.out_report)
 
         df = pd.read_table(self.inputs.fcinflation_file)
-        df['timepoint'] = np.arange(df.shape[0])
+        x = np.arange(df.shape[0], dtype=float)
+        xlabel = 'Sliding window'
+        if isdefined(self.inputs.repetition_time):
+            x *= self.inputs.repetition_time
+            xlabel = 'Start of the sliding window (s)'
 
-        fig, ax = plt.subplots(figsize=(16, 8))
-        palette = ['red', 'lightblue', 'blue']
-        for i_col, col in enumerate(['preprocessed', 'denoised']):
-            df[f'{col}_mean_minus_std'] = df[f'{col}_mean'] - df[f'{col}_std']
-            df[f'{col}_mean_plus_std'] = df[f'{col}_mean'] + df[f'{col}_std']
-            sns.lineplot(x='timepoint', y=f'{col}_mean', data=df, ax=ax, color=palette[i_col])
-            ax.fill_between(
-                x=df['timepoint'],
-                y1=df[f'{col}_mean_minus_std'],
-                y2=df[f'{col}_mean_plus_std'],
-                alpha=0.5,
-                color=palette[i_col],
-            )
-        ax.set_xlim(0, df['timepoint'].max())
+        fig, ax = plt.subplots(figsize=(12, 4.5))
+        series = [
+            ('preprocessed', 'Preprocessed', '#257de0'),
+            ('denoised', 'Denoised', '#f47230'),
+        ]
+        changes = []
+        for column, label, color in series:
+            mean = df[f'{column}_mean'].to_numpy()
+            std = df[f'{column}_std'].to_numpy()
+            ax.fill_between(x, mean - std, mean + std, color=color, alpha=0.15, linewidth=0)
+            ax.plot(x, mean, color=color, linewidth=2, label=f'{label} (mean \u00b1 SD)')
+            half = mean.size // 2
+            changes.append(f'{label}: {mean[half:].mean() - mean[:half].mean():+.3f}')
+
+        ax.axhline(0, color='0.6', linewidth=0.8)
+        ax.set_xlim(x[0], x[-1])
+        ax.set_xlabel(xlabel)
+        ax.set_ylabel("Mean connectivity (Fisher's z)")
+        ax.set_title(
+            'Connectivity between 100 cortical parcels, in '
+            f'{self.inputs.window:g}-s sliding windows',
+            loc='left',
+        )
+        ax.text(
+            0.99,
+            0.02,
+            'Second-half minus first-half mean: ' + ', '.join(changes),
+            transform=ax.transAxes,
+            ha='right',
+            va='bottom',
+            fontsize=9,
+            color='0.3',
+        )
+        ax.grid(axis='y', color='0.9', linewidth=0.8)
+        for side in ('top', 'right'):
+            ax.spines[side].set_visible(False)
+
+        ax.legend(loc='upper left', frameon=False)
+        fig.tight_layout()
         fig.savefig(out_file)
+        plt.close(fig)
         self._results['out_report'] = out_file
         return runtime
 

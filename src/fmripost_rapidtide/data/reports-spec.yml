@@ -26,13 +26,32 @@ sections:
     caption: The map of the width of the correlation peak from estimating the sLFO signal delay,
       overlaid on the reference EPI.
       The mask of valid voxels appears as a red contour.
-  - bids:
-      datatype: figures
-      desc: '[aggr,nonaggr,orthaggr]carpetplot'
-      extension: [.html]
-      suffix: bold
+  - bids: {datatype: figures, desc: preprocCarpetplot, suffix: bold}
+    title: Preprocessed BOLD
+    caption: Carpet plot of the preprocessed BOLD series before rapidtide denoising,
+      in MNI152NLin6Asym space (2 mm), with fMRIPrep's global signal (GS),
+      CSF and white-matter (WM) signals, DVARS and framewise displacement (FD) above it.
+      Rows are voxels, grouped into cortical gray matter, deep gray matter,
+      white matter and CSF, and cerebellum.
+      The sLFO shows as slow bands that run across most rows, slightly shifted in time between regions.
+  - bids: {datatype: figures, desc: denoisedCarpetplot, suffix: bold}
+    title: Denoised BOLD
+    caption: Carpet plot of the BOLD series after the delayed sLFO regressors were removed,
+      in the same space and with the same traces as the plot above.
+      Slow bands shared across most rows should be weaker than in the preprocessed series.
   - bids: {datatype: figures, desc: fcinflation, suffix: bold}
-    caption: Time series of functional connectivity inflation measure.
+    title: Functional connectivity inflation
+    caption: The mean BOLD signal of each of the 100 parcels of the Schaefer 7-network atlas
+      was extracted in MNI152NLin6Asym space (2 mm).
+      Within each sliding window of 21.6 seconds, every pair of parcels was correlated,
+      and the correlations were Fisher z-transformed.
+      Lines show the mean z across all pairs in each window, and shaded bands show plus or minus one standard deviation,
+      for the preprocessed (blue) and denoised (orange) series.
+      The sLFO adds a shared signal to every region, which raises the correlations between them,
+      and its amplitude often grows over a scan, so that connectivity appears to increase over time
+      (functional connectivity inflation; Korponay et al., 2024).
+      After denoising, the mean should be lower and should rise less over the scan;
+      the change from the first to the second half of the scan is printed in the corner.
 - name: About
   nested: true
   reportlets:

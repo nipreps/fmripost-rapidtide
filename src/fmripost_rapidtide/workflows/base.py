@@ -155,7 +155,7 @@ def init_single_subject_wf(subject_id: str):
     workflow = Workflow(name=f'sub_{subject_id}_wf')
     workflow.__desc__ = f"""
 Results included in this manuscript come from postprocessing
-performed using *fMRIPost-rapidtide* {config.environment.version} (@rapidtide),
+performed using *fMRIPost-rapidtide* {config.environment.version},
 which is based on *Nipype* {config.environment.nipype_version}
 (@nipype1; @nipype2; RRID:SCR_002502).
 
@@ -682,7 +682,10 @@ def init_denoise_single_run_wf(*, run: RunSetup):
     from fmripost_rapidtide.utils.collect import template_key
     from fmripost_rapidtide.utils.planning import SpacePlan, space_kind
     from fmripost_rapidtide.utils.utils import load_json
-    from fmripost_rapidtide.workflows.confounds import init_denoising_confounds_wf
+    from fmripost_rapidtide.workflows.confounds import (
+        init_carpetplot_wf,
+        init_denoising_confounds_wf,
+    )
     from fmripost_rapidtide.workflows.rapidtide import init_rapidtide_confounds_wf
     from fmripost_rapidtide.workflows.resampling import get_target_grid
 
@@ -710,8 +713,12 @@ def init_denoise_single_run_wf(*, run: RunSetup):
     inputnode.inputs.skip_vols = run.skip_vols
 
     denoise_bold = pe.Node(
-        RetroRegress(),
+        RetroRegress(
+            regressderivs=config.workflow.regressderivs or 0,
+            nprocs=config.nipype.omp_nthreads,
+        ),
         name='denoise_bold',
+        n_procs=config.nipype.omp_nthreads,
     )
     workflow.connect([
         (inputnode, denoise_bold, [
@@ -804,6 +811,15 @@ def init_denoise_single_run_wf(*, run: RunSetup):
     denoising_confounds_wf = init_denoising_confounds_wf(
         bold_file=run.name_source,
         mem_gb=mem_gb,
+        repetition_time=run.metadata.get('RepetitionTime'),
+    )
+    workflow.__postdesc__ += (
+        'Functional connectivity inflation [@korponay2024] was measured before and after '
+        'denoising, with both series resampled to MNI152NLin6Asym (2 mm): '
+        'the mean BOLD signals of the 100 parcels of the Schaefer 7-network atlas '
+        'were correlated within 21.6-second sliding windows, and the mean and '
+        'standard deviation of the Fisher z-transformed correlations were computed '
+        'for each window.\n'
     )
     warp_preprocessed = _warp('preprocessed', fc_plan)
     warp_denoised = denoised_warps.get(fc_plan.key) or _warp('denoised', fc_plan)
@@ -814,6 +830,23 @@ def init_denoise_single_run_wf(*, run: RunSetup):
         ]),
         (warp_denoised, denoising_confounds_wf, [('outputnode.bold', 'inputnode.denoised_bold')]),
     ])  # fmt:skip
+
+    # Carpet plots of the preprocessed and denoised series, in the same space
+    for bold_type, warp_wf in (('preproc', warp_preprocessed), ('denoised', warp_denoised)):
+        carpetplot_wf = init_carpetplot_wf(
+            mem_gb=mem_gb['resampled'],
+            metadata=run.metadata,
+            name=f'{bold_type}_carpet_wf',
+        )
+        carpetplot_wf.inputs.inputnode.desc = f'{bold_type}Carpetplot'
+        carpetplot_wf.inputs.inputnode.confounds_file = run_inputs.confounds
+        carpetplot_wf.inputs.inputnode.dummy_scans = run.skip_vols
+        workflow.connect([
+            (warp_wf, carpetplot_wf, [
+                ('outputnode.bold', 'inputnode.bold'),
+                ('outputnode.bold_mask', 'inputnode.bold_mask'),
+            ]),
+        ])  # fmt:skip
 
     return clean_datasinks(workflow, source_file=run.name_source)
 
