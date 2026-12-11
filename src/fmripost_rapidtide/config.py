@@ -656,12 +656,9 @@ class workflow(_Config):
     fMRIPrep wrote it."""
     resample_slfo = False
     """Also write the voxelwise lagged sLFO regressor in each output space."""
-    fmriprep_stc = 'auto'
-    """Whether fMRIPrep slice-timing corrected the data: ``auto`` (read fMRIPrep's
-    records), ``on`` or ``off``."""
-    fmap_jacobian = 'auto'
-    """Whether fMRIPrep modulated fieldmap correction by the Jacobian: ``auto`` (read
-    fMRIPrep's records), ``on`` or ``off``."""
+    ignore = []
+    """Parts of the resampling workflow to skip, whatever fMRIPrep did:
+    ``slicetiming`` and/or ``fmap-jacobian``."""
     dummy_scans = None
     """Set a number of initial scans to be considered nonsteady states."""
     slice_time_ref = 0.5
