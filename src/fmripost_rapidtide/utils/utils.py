@@ -500,3 +500,22 @@ def load_json(in_file):
         data = json.load(fobj)
 
     return data
+
+
+def list_to_str(items):
+    """Join items into an English list, with a serial (Oxford) comma.
+
+    Examples
+    --------
+    >>> list_to_str(['T1w'])
+    'T1w'
+    >>> list_to_str(['T1w', 'MNI152NLin6Asym'])
+    'T1w and MNI152NLin6Asym'
+    >>> list_to_str(['T1w', 'MNI152NLin6Asym', 'MNI152NLin2009cAsym'])
+    'T1w, MNI152NLin6Asym, and MNI152NLin2009cAsym'
+    """
+    items = [str(item) for item in items]
+    if len(items) < 3:
+        return ' and '.join(items)
+
+    return f'{", ".join(items[:-1])}, and {items[-1]}'

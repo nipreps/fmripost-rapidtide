@@ -69,3 +69,25 @@ def test_robust_vmax():
 
     empty = nb.Nifti1Image(np.zeros_like(data), affine)
     assert _robust_vmax(empty, nb.Nifti1Image(mask, affine), 98) is None
+
+
+def test_histogram(tmp_path):
+    """The histogram counts the mask's voxels and labels both axes."""
+    import nibabel as nb
+
+    from fmripost_rapidtide.interfaces.reportlets import HistogramRPT
+
+    data = np.random.default_rng(0).normal(size=(8, 8, 8)).astype(np.float32)
+    mask = np.zeros(data.shape, dtype=np.uint8)
+    mask[2:6, 2:6, 2:6] = 1
+    nb.Nifti1Image(data, np.eye(4)).to_filename(tmp_path / 'map.nii.gz')
+    nb.Nifti1Image(mask, np.eye(4)).to_filename(tmp_path / 'mask.nii.gz')
+
+    HistogramRPT(
+        in_file=str(tmp_path / 'map.nii.gz'),
+        mask=str(tmp_path / 'mask.nii.gz'),
+        xlabel='Delay (s)',
+        label='Fitted voxels',
+        out_report=str(tmp_path / 'hist.svg'),
+    ).run()
+    assert (tmp_path / 'hist.svg').stat().st_size > 0

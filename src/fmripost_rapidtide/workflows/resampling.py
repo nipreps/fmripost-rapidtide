@@ -327,7 +327,7 @@ def _chain_description(kind: str) -> str:
     if kind == 'anat':
         return 'head-motion correction and coregistration'
 
-    return 'head-motion correction, coregistration and spatial normalization'
+    return 'head-motion correction, coregistration, and spatial normalization'
 
 
 def _listify(value):

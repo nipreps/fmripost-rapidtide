@@ -200,9 +200,9 @@ class FCInflationPlotRPT(SimpleInterface):
     output_spec = _FCInflationPlotOutputSpecRPT
 
     def _run_interface(self, runtime):
-        import matplotlib.pyplot as plt
         import numpy as np
         import pandas as pd
+        from matplotlib.figure import Figure
 
         out_file = os.path.abspath(self.inputs.out_report)
 
@@ -213,47 +213,54 @@ class FCInflationPlotRPT(SimpleInterface):
             x *= self.inputs.repetition_time
             xlabel = 'Start of the sliding window (s)'
 
-        fig, ax = plt.subplots(figsize=(12, 4.5))
         series = [
             ('preprocessed', 'Preprocessed', '#257de0'),
             ('denoised', 'Denoised', '#f47230'),
         ]
-        changes = []
-        for column, label, color in series:
-            mean = df[f'{column}_mean'].to_numpy()
-            std = df[f'{column}_std'].to_numpy()
-            ax.fill_between(x, mean - std, mean + std, color=color, alpha=0.15, linewidth=0)
-            ax.plot(x, mean, color=color, linewidth=2, label=f'{label} (mean \u00b1 SD)')
-            half = mean.size // 2
-            changes.append(f'{label}: {mean[half:].mean() - mean[:half].mean():+.3f}')
+        with _plot_style():
+            fig = Figure(figsize=(9, 3.6), layout='constrained')
+            ax = fig.subplots()
+            changes = []
+            for column, label, color in series:
+                mean = df[f'{column}_mean'].to_numpy()
+                std = df[f'{column}_std'].to_numpy()
+                ax.fill_between(x, mean - std, mean + std, color=color, alpha=0.15, linewidth=0)
+                ax.plot(x, mean, color=color, linewidth=1.5, label=f'{label} (mean \u00b1 SD)')
+                half = mean.size // 2
+                changes.append(f'{label} {mean[half:].mean() - mean[:half].mean():+.3f}')
 
-        ax.axhline(0, color='0.6', linewidth=0.8)
-        ax.set_xlim(x[0], x[-1])
-        ax.set_xlabel(xlabel)
-        ax.set_ylabel("Mean connectivity (Fisher's z)")
-        ax.set_title(
-            'Connectivity between 100 cortical parcels, in '
-            f'{self.inputs.window:g}-s sliding windows',
-            loc='left',
-        )
-        ax.text(
-            0.99,
-            0.02,
-            'Second-half minus first-half mean: ' + ', '.join(changes),
-            transform=ax.transAxes,
-            ha='right',
-            va='bottom',
-            fontsize=9,
-            color='0.3',
-        )
-        ax.grid(axis='y', color='0.9', linewidth=0.8)
-        for side in ('top', 'right'):
-            ax.spines[side].set_visible(False)
+            ax.axhline(0, color='0.6', linewidth=0.8)
+            ax.set_xlim(x[0], x[-1])
+            ax.set_xlabel(xlabel)
+            ax.set_ylabel("Mean connectivity (Fisher's z)")
+            ax.set_title(
+                'Connectivity between 100 cortical parcels, in '
+                f'{self.inputs.window:g}-s sliding windows',
+                loc='left',
+            )
+            ax.grid(axis='y', color='0.9', linewidth=0.8)
+            for side in ('top', 'right'):
+                ax.spines[side].set_visible(False)
 
-        ax.legend(loc='upper left', frameon=False)
-        fig.tight_layout()
-        fig.savefig(out_file)
-        plt.close(fig)
+            # The legend and the change over the scan sit above the axes, clear of the data
+            ax.legend(
+                loc='lower right',
+                bbox_to_anchor=(1, 1),
+                ncol=2,
+                frameon=False,
+                borderaxespad=0.2,
+            )
+            # A figure-level label, so that the layout leaves room for it below the x label
+            fig.supxlabel(
+                'Change in mean connectivity, second half minus first half of the scan: '
+                + ', '.join(changes),
+                x=0.01,
+                ha='left',
+                fontsize=8,
+                color='0.3',
+            )
+            fig.savefig(out_file)
+
         self._results['out_report'] = out_file
         return runtime
 
@@ -327,55 +334,56 @@ class RegressorPlotRPT(SimpleInterface):
         pass_colors = colormaps['Blues'](np.linspace(0.45, 0.95, max(n_passes, 1)))
         colors = {'prefilt': '0.65', 'postfilt': '#f47230'}
 
-        # A bare Figure draws with Agg, whatever the session's default backend
-        fig = Figure(figsize=(12, 4))
-        ax_time, ax_freq = fig.subplots(1, 2, gridspec_kw={'width_ratios': [2.2, 1]})
-        i_pass = 0
-        for column, time, values, freq in series:
-            if column in labels:
-                label, color = labels[column], colors[column]
-            else:
-                label, color = f'Pass {column.removeprefix("pass")}', pass_colors[i_pass]
-                i_pass += 1
+        with _plot_style():
+            # A bare Figure draws with Agg, whatever the session's default backend
+            fig = Figure(figsize=(12, 4), layout='constrained')
+            ax_time, ax_freq = fig.subplots(1, 2, gridspec_kw={'width_ratios': [2.2, 1]})
+            i_pass = 0
+            for column, time, values, freq in series:
+                if column in labels:
+                    label, color = labels[column], colors[column]
+                else:
+                    label, color = f'Pass {column.removeprefix("pass")}', pass_colors[i_pass]
+                    i_pass += 1
 
-            std = values.std()
-            zvalues = (values - values.mean()) / std if std > 0 else values * 0
-            linewidth = 2 if column == series[-1][0] else 1
-            ax_time.plot(time, zvalues, color=color, linewidth=linewidth, label=label)
+                std = values.std()
+                zvalues = (values - values.mean()) / std if std > 0 else values * 0
+                linewidth = 2 if column == series[-1][0] else 1
+                ax_time.plot(time, zvalues, color=color, linewidth=linewidth, label=label)
 
-            # Welch's method, with segments long enough to resolve 0.01 Hz
-            freqs, spectrum = signal.welch(
-                zvalues,
-                fs=freq,
-                nperseg=min(zvalues.size, int(round(200 * freq))),
-            )
-            if spectrum.max() > 0:
-                spectrum /= spectrum.max()
+                # Welch's method, with segments long enough to resolve 0.01 Hz
+                freqs, spectrum = signal.welch(
+                    zvalues,
+                    fs=freq,
+                    nperseg=min(zvalues.size, int(round(200 * freq))),
+                )
+                if spectrum.max() > 0:
+                    spectrum /= spectrum.max()
 
-            ax_freq.plot(freqs, spectrum, color=color, linewidth=linewidth)
+                ax_freq.plot(freqs, spectrum, color=color, linewidth=linewidth)
 
-        ax_time.set_xlabel('Time (s)')
-        ax_time.set_ylabel('Regressor (z-scored)')
-        ax_time.set_title('Probe regressor (sLFO estimate) in each pass', loc='left')
-        ax_time.set_xlim(series[0][1][0], max(time[-1] for _, time, _, _ in series))
-        ax_time.legend(loc='lower left', frameon=False, ncol=min(len(series), 5), fontsize=9)
+            ax_time.set_xlabel('Time (s)')
+            ax_time.set_ylabel('Regressor (z-scored)')
+            ax_time.set_title('Probe regressor (sLFO estimate) in each pass', loc='left')
+            ax_time.set_xlim(series[0][1][0], max(time[-1] for _, time, _, _ in series))
+            ax_time.legend(loc='lower left', frameon=False, ncol=min(len(series), 5), fontsize=9)
 
-        initial_freq = series[0][3]
-        ax_freq.set_xlim(0, min(0.5, initial_freq / 2))
-        if isdefined(self.inputs.passband) and self.inputs.passband[1] > 0:
-            ax_freq.axvspan(*self.inputs.passband, color='0.92', zorder=0, label='Passband')
-            ax_freq.legend(loc='upper right', frameon=False, fontsize=9)
+            initial_freq = series[0][3]
+            ax_freq.set_xlim(0, min(0.5, initial_freq / 2))
+            if isdefined(self.inputs.passband) and self.inputs.passband[1] > 0:
+                ax_freq.axvspan(*self.inputs.passband, color='0.92', zorder=0, label='Passband')
+                ax_freq.legend(loc='upper right', frameon=False, fontsize=9)
 
-        ax_freq.set_xlabel('Frequency (Hz)')
-        ax_freq.set_ylabel('Power (normalized)')
-        ax_freq.set_title('Power spectrum', loc='left')
-        for ax in (ax_time, ax_freq):
-            ax.grid(axis='y', color='0.9', linewidth=0.8)
-            for side in ('top', 'right'):
-                ax.spines[side].set_visible(False)
+            ax_freq.set_xlabel('Frequency (Hz)')
+            ax_freq.set_ylabel('Power (normalized)')
+            ax_freq.set_title('Power spectrum', loc='left')
+            for ax in (ax_time, ax_freq):
+                ax.grid(axis='y', color='0.9', linewidth=0.8)
+                for side in ('top', 'right'):
+                    ax.spines[side].set_visible(False)
 
-        fig.tight_layout()
-        fig.savefig(out_file)
+            fig.savefig(out_file)
+
         self._results['out_report'] = out_file
         return runtime
 
@@ -392,6 +400,82 @@ def _read_rapidtide_timeseries(tsv, sidecar):
     data = np.atleast_2d(np.loadtxt(tsv, ndmin=2))
     columns = meta.get('Columns') or [f'column{i}' for i in range(data.shape[1])]
     return columns, float(meta['SamplingFrequency']), float(meta.get('StartTime', 0.0)), data
+
+
+#: Matplotlib settings for every plot drawn here. Other reportlets (seaborn's, in
+#: particular) change matplotlib's global style in the worker process, so each plot
+#: sets its own style instead of inheriting whatever ran before it.
+PLOT_STYLE = {
+    'font.size': 10,
+    'axes.titlesize': 11,
+    'axes.labelsize': 10,
+    'xtick.labelsize': 9,
+    'ytick.labelsize': 9,
+    'legend.fontsize': 9,
+    'svg.fonttype': 'path',
+}
+
+
+def _plot_style():
+    """Return a context that draws with matplotlib's defaults plus :data:`PLOT_STYLE`."""
+    from matplotlib import style
+
+    return style.context(['default', PLOT_STYLE])
+
+
+class _HistogramInputSpecRPT(BaseInterfaceInputSpec):
+    in_file = File(exists=True, mandatory=True, desc='Map whose values are counted')
+    mask = File(exists=True, mandatory=True, desc='Mask of the voxels to count')
+    xlabel = traits.Str('Value', usedefault=True, desc='What the values are, with units')
+    label = traits.Str('Voxels', usedefault=True, desc='What the voxels in the mask are')
+    out_report = File(
+        'histogram_report.svg',
+        usedefault=True,
+        desc='Filename for the visual report generated by Nipype.',
+    )
+
+
+class _HistogramOutputSpecRPT(TraitedSpec):
+    out_report = File(exists=True, desc='Filename for the visual report generated by Nipype.')
+
+
+class HistogramRPT(SimpleInterface):
+    """Plot a histogram of a map's values within a mask."""
+
+    input_spec = _HistogramInputSpecRPT
+    output_spec = _HistogramOutputSpecRPT
+
+    def _run_interface(self, runtime):
+        import nibabel as nb
+        import numpy as np
+        from matplotlib.figure import Figure
+        from nilearn.image import resample_to_img
+
+        out_file = os.path.abspath(self.inputs.out_report)
+        img = nb.load(self.inputs.in_file)
+        mask_img = nb.load(self.inputs.mask)
+        if mask_img.shape[:3] != img.shape[:3] or not np.allclose(mask_img.affine, img.affine):
+            mask_img = resample_to_img(mask_img, img, interpolation='nearest')
+
+        data = np.asanyarray(img.dataobj)
+        values = data[(np.asanyarray(mask_img.dataobj) > 0) & np.isfinite(data)]
+
+        with _plot_style():
+            fig = Figure(figsize=(6, 3.5), layout='constrained')
+            ax = fig.subplots()
+            ax.hist(values, bins=50, color='#257de0', alpha=0.8, label=self.inputs.label)
+            ax.set_xlabel(self.inputs.xlabel)
+            ax.set_ylabel('Number of voxels')
+            ax.legend(frameon=False)
+            ax.grid(axis='y', color='0.9', linewidth=0.8)
+            ax.set_axisbelow(True)
+            for side in ('top', 'right'):
+                ax.spines[side].set_visible(False)
+
+            fig.savefig(out_file)
+
+        self._results['out_report'] = out_file
+        return runtime
 
 
 class _StatisticalMapInputSpecRPT(BaseInterfaceInputSpec):
@@ -414,6 +498,14 @@ class _StatisticalMapInputSpecRPT(BaseInterfaceInputSpec):
         'viridis',
         desc='Colormap',
         usedefault=True,
+    )
+    nonnegative = traits.Bool(
+        False,
+        usedefault=True,
+        desc=(
+            'The map cannot be negative, so its color scale starts at zero '
+            '(rounding errors can make some values slightly negative)'
+        ),
     )
     vmax_percentile = traits.Range(
         low=0.0,
@@ -470,6 +562,10 @@ class StatisticalMapRPT(SimpleInterface):
 
         # Plot each cut axis
         plot_params = {}
+        if self.inputs.nonnegative:
+            plot_params['symmetric_cbar'] = False
+            plot_params['vmin'] = 0
+
         if isdefined(self.inputs.vmax_percentile):
             plot_params['vmax'] = _robust_vmax(
                 overlay_img,
