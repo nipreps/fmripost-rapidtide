@@ -349,6 +349,10 @@ class _RapidtideOutputSpec(TraitedSpec):
         exists=True,
         desc='Mean band-pass filtered signal in each tissue, before denoising',
     )
+    # The sidecars must be outputs too, or nipype deletes them as unused
+    movingregressor_json = File(exists=True, desc='movingregressor sidecar')
+    refinedmovingregressor_json = File(exists=True, desc='refinedmovingregressor sidecar')
+    regionalprefilter_json = File(exists=True, desc='regionalprefilter sidecar')
     runoptions = File(exists=True, desc='Run options json (XXX_desc-runoptions_info.json)')
 
 
@@ -388,6 +392,7 @@ class Rapidtide(CommandLine):
             ('regionalprefilter', 'regionalprefilter'),
         ):
             outputs[output] = f'{prefix}_desc-{desc}_timeseries.tsv.gz'
+            outputs[f'{output}_json'] = f'{prefix}_desc-{desc}_timeseries.json'
         outputs['runoptions'] = f'{prefix}_desc-runoptions_info.json'
         outputs['prefix'] = self.inputs.prefix
         outputs['rapidtide_dir'] = os.getcwd()
@@ -562,6 +567,9 @@ class _RetroRegressOutputSpec(TraitedSpec):
         exists=True,
         desc='Variance, across voxels, of the signal removed at each volume',
     )
+    # The sidecars must be outputs too, or nipype deletes them as unused
+    regionalpostfilter_json = File(exists=True, desc='regionalpostfilter sidecar')
+    noiseremoved_json = File(exists=True, desc='noiseremoved sidecar')
 
 
 class RetroRegress(CommandLine):
@@ -594,5 +602,13 @@ class RetroRegress(CommandLine):
         outputs['noiseremoved'] = os.path.join(
             out_dir,
             f'{prefix}_desc-lfofilterNoiseRemoved_timeseries.tsv.gz',
+        )
+        outputs['regionalpostfilter_json'] = os.path.join(
+            out_dir,
+            f'{prefix}_desc-regionalpostfilter_timeseries.json',
+        )
+        outputs['noiseremoved_json'] = os.path.join(
+            out_dir,
+            f'{prefix}_desc-lfofilterNoiseRemoved_timeseries.json',
         )
         return outputs

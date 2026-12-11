@@ -230,19 +230,25 @@ def init_rapidtide_fit_wf(
     ])  # fmt:skip
 
     # rapidtide's per-volume time series, which go in the confounds file
+    # (with their sidecars, which hold the column names and sampling)
+    timeseries = [
+        'lagtcgenerator',
+        'initialregressor',
+        'movingregressor',
+        'refinedmovingregressor',
+        'regionalprefilter',
+    ]
     collect_timeseries = pe.Node(
-        niu.Merge(5),
+        niu.Merge(2 * len(timeseries)),
         name='collect_timeseries',
         run_without_submitting=True,
     )
     workflow.connect([
         (rapidtide, outputnode, [('lagtcgenerator', 'lagtcgenerator')]),
         (rapidtide, collect_timeseries, [
-            ('lagtcgenerator', 'in1'),
-            ('initialregressor', 'in2'),
-            ('movingregressor', 'in3'),
-            ('refinedmovingregressor', 'in4'),
-            ('regionalprefilter', 'in5'),
+            (f'{output}{suffix}', f'in{2 * i_output + i_suffix + 1}')
+            for i_output, output in enumerate(timeseries)
+            for i_suffix, suffix in enumerate(('', '_json'))
         ]),
         (collect_timeseries, outputnode, [('out', 'timeseries')]),
     ])  # fmt:skip
@@ -266,7 +272,7 @@ def init_rapidtide_fit_wf(
 
     # rapidtide's series at its oversampled rate, in one file
     collect_oversampled = pe.Node(
-        niu.Merge(2),
+        niu.Merge(4),
         name='collect_oversampled',
         run_without_submitting=True,
     )
@@ -284,7 +290,9 @@ def init_rapidtide_fit_wf(
     workflow.connect([
         (rapidtide, collect_oversampled, [
             ('passregressors', 'in1'),
-            ('slfoamplitude', 'in2'),
+            ('passregressors_json', 'in2'),
+            ('slfoamplitude', 'in3'),
+            ('slfoamplitude_json', 'in4'),
         ]),
         (collect_oversampled, combine_oversampled, [('out', 'in_files')]),
         (combine_oversampled, ds_oversampled, [

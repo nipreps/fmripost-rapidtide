@@ -785,7 +785,9 @@ def init_denoise_single_run_wf(*, run: RunSetup):
         (inputnode, collect_timeseries, [('timeseries', 'fit_timeseries')]),
         (denoise_bold, collect_timeseries, [
             ('regionalpostfilter', 'regionalpostfilter'),
+            ('regionalpostfilter_json', 'regionalpostfilter_json'),
             ('noiseremoved', 'noiseremoved'),
+            ('noiseremoved_json', 'noiseremoved_json'),
         ]),
         (collect_timeseries, rapidtide_confounds, [('out', 'in_files')]),
         (rapidtide_confounds, ds_confounds, [
@@ -1421,9 +1423,21 @@ def get_nss(confounds_file):
     return dummy_scans
 
 
-def _flatten_timeseries(fit_timeseries, regionalpostfilter, noiseremoved):
-    """Gather the fit's and the denoising step's time series into one list."""
-    return [*fit_timeseries, regionalpostfilter, noiseremoved]
+def _flatten_timeseries(
+    fit_timeseries,
+    regionalpostfilter,
+    regionalpostfilter_json,
+    noiseremoved,
+    noiseremoved_json,
+):
+    """Gather the fit's and the denoising step's time series, and their sidecars."""
+    return [
+        *fit_timeseries,
+        regionalpostfilter,
+        regionalpostfilter_json,
+        noiseremoved,
+        noiseremoved_json,
+    ]
 
 
 def _sidecar(in_file):
