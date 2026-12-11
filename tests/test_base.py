@@ -1,5 +1,7 @@
 """Tests for fmripost_rapidtide.workflows."""
 
+import pytest
+
 from fmripost_rapidtide import config
 from fmripost_rapidtide.utils.docs import mock_config
 
@@ -50,3 +52,54 @@ def test_init_rapidtide_fit_wf(tmp_path_factory):
             },
         )
         assert wf.name == 'rapidtide_task_rest_wf'
+
+
+def test_cifti_output_not_supported():
+    """``--cifti-output`` is accepted by the parser, but the workflow is not built."""
+    from fmripost_rapidtide.workflows.base import init_single_subject_wf
+
+    with mock_config():
+        config.workflow.cifti_output = '91k'
+        try:
+            with pytest.raises(NotImplementedError, match='--cifti-output 91k'):
+                init_single_subject_wf('01')
+        finally:
+            config.workflow.cifti_output = None
+
+
+def test_prepare_run_options(monkeypatch):
+    """``--force resample`` reaches planning, and the FC inflation space is collected."""
+    from fmripost_rapidtide.utils import collect, planning
+    from fmripost_rapidtide.utils.processing import FC_INFLATION_SPACE, REQUIRED_REFERENCES
+    from fmripost_rapidtide.workflows.base import collect_bold_files, prepare_run
+
+    calls = {}
+
+    def _record(name, func):
+        def wrapper(*args, **kwargs):
+            calls[name] = kwargs
+            return func(*args, **kwargs)
+
+        return wrapper
+
+    monkeypatch.setattr(collect, 'collect_run', _record('collect_run', collect.collect_run))
+    monkeypatch.setattr(planning, 'plan_run', _record('plan_run', planning.plan_run))
+
+    # The FC inflation space needs only fMRIPrep's transforms, not its BOLD series
+    assert REQUIRED_REFERENCES == ()
+    with mock_config():
+        bold_file = collect_bold_files('01')[0]
+        run = prepare_run(bold_file)
+        assert FC_INFLATION_SPACE in calls['collect_run']['references']
+        assert calls['plan_run']['force_resample'] is False
+        assert [space_plan.key for space_plan in run.plan.spaces] == ['func']
+
+        # Without raw BOLD, forcing resampling cannot generate the BOLD reference series
+        config.workflow.force = ['resample']
+        try:
+            with pytest.raises(ValueError, match='resampling was forced'):
+                prepare_run(bold_file)
+        finally:
+            config.workflow.force = []
+
+        assert calls['plan_run']['force_resample'] is True

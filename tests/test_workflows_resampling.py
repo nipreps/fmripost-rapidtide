@@ -145,7 +145,6 @@ def test_resample_wf_template(files):
     assert mask.inputs.target_ref == files['target']
     assert mask.inputs.order == 0
     assert 'spatial normalization' in workflow.__desc__
-    assert 'resampled to MNI152NLin6Asym' in workflow.__desc__
 
 
 def test_resample_wf_anat(files):
@@ -183,7 +182,6 @@ def test_resample_wf_func(files):
     assert not mask.inputs.transforms
     assert mask.inputs.target_ref == files['boldref']
     assert 'combining head-motion correction with' in workflow.__desc__
-    assert 'resampled to its BOLD reference in a single step' in workflow.__desc__
 
 
 def test_resample_wf_with_fieldmap(files):

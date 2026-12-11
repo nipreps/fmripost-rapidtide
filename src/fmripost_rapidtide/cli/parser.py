@@ -804,52 +804,6 @@ def _build_parser(**kwargs):
     )
 
     g_conf = parser.add_argument_group('Workflow configuration')
-    g_resample = parser.add_argument_group(
-        'Options for resampling the raw BOLD series',
-        description=(
-            'BOLD series fMRIPrep did not write are generated from the raw BOLD series, '
-            'replaying what fMRIPrep did: slice-timing correction, and fieldmap correction '
-            'with or without Jacobian modulation. These decisions are read from '
-            "fMRIPrep's outputs and run configuration (fmriprep.toml). When those records "
-            "are missing, fMRIPrep's defaults are assumed."
-        ),
-    )
-    g_resample.add_argument(
-        '--force-resample',
-        action='store_true',
-        default=False,
-        help=(
-            'Generate the BOLD series rapidtide runs on from the raw BOLD series, even if '
-            'fMRIPrep wrote it.'
-        ),
-    )
-    g_resample.add_argument(
-        '--ignore',
-        required=False,
-        action='store',
-        nargs='+',
-        default=[],
-        choices=['slicetiming', 'fmap-jacobian'],
-        help=(
-            'Ignore selected aspects of the input dataset to disable corresponding parts '
-            'of the resampling workflow (a space-delimited list), whatever fMRIPrep did: '
-            '"slicetiming" skips slice-timing correction, and "fmap-jacobian" skips '
-            'Jacobian modulation of fieldmap correction.'
-        ),
-    )
-    g_resample.add_argument(
-        '--slice-time-ref',
-        required=False,
-        action='store',
-        default=0.5,
-        type=SliceTimeRef,
-        help=(
-            'The time of the reference slice to correct BOLD values to, as a fraction of '
-            "acquisition time, when fMRIPrep's records of it are missing. 0 indicates the "
-            'start, 0.5 the midpoint, and 1 the end of acquisition. The alias `start` '
-            'corresponds to 0, and `middle` to 0.5. The default value is 0.5.'
-        ),
-    )
     g_conf.add_argument(
         '--output-spaces',
         nargs='*',
@@ -861,11 +815,90 @@ def _build_parser(**kwargs):
             '``<SPACE>[:cohort-<label>][:res-<resolution>]``, where ``<SPACE>`` is a '
             'TemplateFlow template; without ``res``, the template is sampled at the '
             'resolution of the BOLD series. The nonstandard spaces ``T1w``/``anat`` (the '
-            'anatomical reference) and ``func``/``run`` (the BOLD reference) '
+            'anatomical reference) and ``func``/``run``/``boldref`` (the BOLD reference) '
             'are also supported. The default is ``MNI152NLin6Asym:res-2``. '
             'Without any value, no denoised series are written. '
             'For details, see https://fmriprep.readthedocs.io/en/'
             f'{currentv.base_version if is_release else "latest"}/spaces.html'
+        ),
+    )
+    g_conf.add_argument(
+        '--cifti-output',
+        nargs='?',
+        const='91k',
+        default=False,
+        choices=('91k', '170k'),
+        type=str,
+        help=(
+            "Also process fMRIPrep's CIFTI dense time series (``space-fsLR``) at this "
+            'number of grayordinates (default: 91k). Not supported by fMRIPost-rapidtide '
+            "yet: rapidtide's delay map is estimated in the BOLD reference, and cannot be "
+            'mapped to grayordinates, so the workflow is not built with this option.'
+        ),
+    )
+    g_conf.add_argument(
+        '--error-on-warnings',
+        dest='err_on_warn',
+        action='store_true',
+        default=False,
+        help=(
+            "Raise an error, instead of a warning, when fMRIPost-rapidtide's checks of "
+            'its inputs or outputs fail'
+        ),
+    )
+
+    g_resample = parser.add_argument_group(
+        'Options for resampling the raw BOLD series',
+        description=(
+            'BOLD series fMRIPrep did not write are generated from the raw BOLD series, '
+            'replaying what fMRIPrep did: slice-timing correction, and fieldmap correction '
+            'with or without Jacobian modulation. These decisions are read from '
+            "fMRIPrep's outputs and run configuration (fmriprep.toml). When those records "
+            "are missing, fMRIPrep's defaults are assumed."
+        ),
+    )
+    g_resample.add_argument(
+        '--ignore',
+        required=False,
+        action='store',
+        nargs='+',
+        default=[],
+        choices=['slicetiming', 'fmap-jacobian'],
+        help=(
+            'Skip selected processing steps when generating the BOLD series from the raw '
+            "BOLD series, whatever fMRIPrep's records say (a space delimited list).\n"
+            ' * slicetiming: do not slice-timing correct the raw BOLD series\n'
+            ' * fmap-jacobian: do not modulate fieldmap correction by the Jacobian'
+        ),
+    )
+    g_resample.add_argument(
+        '--force',
+        required=False,
+        action='store',
+        nargs='+',
+        default=[],
+        choices=['resample', 'slicetiming', 'fmap-jacobian'],
+        help=(
+            'Force selected processing choices, overriding automatic selections '
+            '(a space delimited list).\n'
+            ' * resample: generate the BOLD series rapidtide runs on from the raw BOLD '
+            'series, even if fMRIPrep wrote it\n'
+            ' * slicetiming: slice-timing correct the raw BOLD series to --slice-time-ref\n'
+            ' * fmap-jacobian: modulate fieldmap correction by the Jacobian'
+        ),
+    )
+    g_resample.add_argument(
+        '--slice-time-ref',
+        required=False,
+        action='store',
+        default=0.5,
+        type=SliceTimeRef,
+        help=(
+            'With --force slicetiming, or when fMRIPrep left no record of its slice-timing '
+            'correction: the time of the reference slice to correct BOLD values to, as a '
+            'fraction of acquisition time. 0 indicates the start, 0.5 the midpoint, and 1 '
+            'the end of acquisition. The alias `start` corresponds to 0, and `middle` to '
+            '0.5. The default value is 0.5.'
         ),
     )
     g_conf.add_argument(
@@ -1087,6 +1120,15 @@ def parse_args(args=None, namespace=None):
         config.execution.log_level = int(max(25 - 5 * opts.verbose_count, logging.DEBUG))
 
     config.from_dict(settings, init=['nipype'])
+
+    # Consistency checks
+    conflicts = set(config.workflow.force or ()) & set(config.workflow.ignore or ())
+    if conflicts:
+        names = ', '.join(f'`{name}`' for name in sorted(conflicts))
+        parser.error(
+            f'Cannot force and ignore {names} at the same time. '
+            'Remove them from either the `--force` or the `--ignore` option.'
+        )
 
     if not config.execution.notrack:
         import importlib.util

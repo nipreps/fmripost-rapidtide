@@ -3,11 +3,14 @@ updates:
   - package-ecosystem: 'github-actions'
     directory: '/'
     schedule:
-      interval: 'monthly'
+      interval: 'quarterly'
     groups:
-      actions-infrastructure:
+      # Bump the check and push pins together
+      pixi-lock-action:
         patterns:
-          - 'actions/*'
-      docker:
+          - 'nipreps/pixi-lock-action*'
+      actions:
         patterns:
-          - 'docker/*'
+          - '*'
+    cooldown:
+      default-days: 7

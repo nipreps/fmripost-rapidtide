@@ -182,7 +182,7 @@ def fieldmap_estimator_methods(
         raise ValueError(
             f'The raw sources of fieldmap {fmap_id} match several estimators: '
             f'{", ".join(estimator.bids_id for estimator in matches)}. '
-            'Use --ignore fmap-jacobian to skip Jacobian modulation.'
+            'Use --force fmap-jacobian or --ignore fmap-jacobian.'
         )
 
     return {fmap_id: matches[0].method} if matches else {}

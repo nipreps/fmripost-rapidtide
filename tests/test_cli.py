@@ -33,7 +33,7 @@ def test_ds006131_raw_and_deriv(tmp_path):
     sub-20188 (ses-1, task-bao, dir-AP, run-01): echo 2 of the multi-echo run, with
     its sidecar, renamed without the ``echo`` entity. ``FMRIPOST_RAPIDTIDE_DS006185``
     is fMRIPrep's derivatives of ds006131. The run's BOLD series is generated from the
-    raw data (``--force-resample``), with fMRIPrep's head-motion and fieldmap
+    raw data (``--force resample``), with fMRIPrep's head-motion and fieldmap
     corrections.
     """
     test_name = 'test_ds006131_raw_and_deriv'
@@ -52,7 +52,8 @@ def test_ds006131_raw_and_deriv(tmp_path):
         'bao',
         # ds006185 does not include fMRIPrep's configuration, so fMRIPrep's defaults
         # are assumed (Jacobian modulation for its PEPOLAR fieldmap)
-        '--force-resample',
+        '--force',
+        'resample',
         '--output-spaces',
         'func',
         'T1w',

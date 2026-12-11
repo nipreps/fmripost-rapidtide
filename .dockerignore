@@ -12,3 +12,6 @@ fmripost_rapidtide.egg-info/**/*
 fmripost_rapidtide.egg-info
 .eggs/**/*
 .eggs
+
+# pixi environments
+.pixi/

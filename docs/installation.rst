@@ -80,7 +80,6 @@ the ``fmripost-rapidtide`` package:
 - `C3D <https://sourceforge.net/projects/c3d/>`_ (version 1.4.0)
 - FreeSurfer_ (version 7.3.2)
 - `bids-validator <https://github.com/bids-standard/bids-validator>`_ (version 1.14.0)
-- `connectome-workbench <https://www.humanconnectome.org/software/connectome-workbench>`_ (version 1.5.0)
 
 Not running on a local machine? - Data transfer
 ===============================================
