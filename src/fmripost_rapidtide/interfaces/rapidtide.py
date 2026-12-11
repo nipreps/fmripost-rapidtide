@@ -186,7 +186,8 @@ class _RapidtideInputSpec(CommandLineInputSpec):
         maxlen=2,
     )
     fixdelay = traits.Float(
-        argstr='--fixdelay %f',
+        argstr='--initialdelay %f --nodelayfit',
+        desc='Fix the delay of every voxel to this value, in seconds, instead of fitting it.',
         mandatory=False,
     )
     searchrange = traits.List(
@@ -234,7 +235,7 @@ class _RapidtideInputSpec(CommandLineInputSpec):
     )
     glmsourcefile = File(
         exists=True,
-        argstr='--glmsourcefile %s',
+        argstr='--denoisesourcefile %s',
         mandatory=False,
     )
     regressderivs = traits.Int(
@@ -339,7 +340,7 @@ class _RapidtideOutputSpec(TraitedSpec):
 class Rapidtide(CommandLine):
     """Run the rapidtide command-line interface."""
 
-    _cmd = 'rapidtide --noprogressbar --spcalculation --noglm'
+    _cmd = 'rapidtide --noprogressbar --spcalculation --nodenoise'
     input_spec = _RapidtideInputSpec
     output_spec = _RapidtideOutputSpec
 

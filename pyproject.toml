@@ -36,7 +36,7 @@ dependencies = [
   "psutil >= 6.1",
   "pybids >= 0.21",
   "pyyaml >= 6.0.2",
-  "rapidtide == 3.0.4",
+  "rapidtide == 3.2.0",
   "requests >= 2.32.4",
   "scipy >= 1.15",
   "sdcflows @ git+https://github.com/nipreps/sdcflows.git@main",
