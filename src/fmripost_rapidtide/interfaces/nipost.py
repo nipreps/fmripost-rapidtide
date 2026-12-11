@@ -121,7 +121,8 @@ class NiPostResample(SimpleInterface):
                 )
 
             # As fMRIPrep's DistortionParameters and ResampleSeries: without a readout
-            # time or phase-encoding direction, resample without distortion correction
+            # time or phase-encoding direction, pe_info stays None, and nipost refuses
+            # to apply the fieldmap
             fallback = self.inputs.fallback_trt
             ro_time = pe_dir = None
             try:
@@ -142,9 +143,6 @@ class NiPostResample(SimpleInterface):
                 flip = (axcodes[pe_axis] in 'LPI') ^ pe_dir.endswith('-')
                 nvols = source.shape[3] if source.ndim > 3 else 1
                 pe_info = [(pe_axis, -ro_time if flip else ro_time)] * nvols
-            else:
-                # nipost >= 0.4 refuses a fieldmap without pe_info
-                fieldmap = gradient = None
 
         resampled = resample_image(
             source=source,

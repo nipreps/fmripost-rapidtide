@@ -213,12 +213,12 @@ def test_resample_fallback_readout_time(inputs, tmp_path, monkeypatch):
     [{'PhaseEncodingDirection': 'j-'}, {'TotalReadoutTime': 0.05}],
 )
 def test_resample_fieldmap_without_pe_info(inputs, tmp_path, monkeypatch, metadata):
-    """Without a readout time or PE direction, fMRIPrep resamples without SDC.
-
-    fMRIPrep's own ResampleSeries is not called with the fieldmap here: with nipost >= 0.4
-    it raises when given a fieldmap without a readout time or PE direction.
-    """
-    from fmriprep.interfaces.resampling import ResampleSeries
+    """Without a readout time or PE direction, a fieldmap cannot be applied: fail, as fMRIPrep."""
+    from fmriprep.interfaces.resampling import (
+        DistortionParameters,
+        ReconstructFieldmap,
+        ResampleSeries,
+    )
 
     monkeypatch.chdir(tmp_path)
     ours = NiPostResample(
@@ -230,15 +230,32 @@ def test_resample_fieldmap_without_pe_info(inputs, tmp_path, monkeypatch, metada
         anat2std_xfm=inputs['anat2std'],
         run2fmap_xfm=inputs['run2fmap'],
         fmap_coeffs=[inputs['coeffs']],
-    ).run()
+    )
+    with pytest.raises(ValueError, match='fieldmap requires pe_info'):
+        ours.run()
 
+    params = DistortionParameters(metadata=metadata, in_file=inputs['bold']).run().outputs
+    assert not (params.readout_time and params.pe_direction)
+    fieldmap = ReconstructFieldmap(
+        in_coeffs=[inputs['coeffs']],
+        target_ref_file=inputs['target'],
+        transforms=[inputs['run2fmap'], inputs['coreg'], inputs['anat2std']],
+        inverse=[True, False, False],
+    ).run()
     resample = ResampleSeries(
         in_file=inputs['bold'],
         ref_file=inputs['target'],
         transforms=[inputs['hmc'], inputs['coreg'], inputs['anat2std']],
+        fieldmap=fieldmap.outputs.out_file,
     )
-    theirs = nb.load(resample.run().outputs.out_file)
-    assert np.array_equal(nb.load(ours.outputs.out_file).get_fdata(), theirs.get_fdata())
+    if params.readout_time:
+        resample.inputs.ro_time = params.readout_time
+
+    if params.pe_direction:
+        resample.inputs.pe_dir = params.pe_direction
+
+    with pytest.raises(ValueError, match='fieldmap requires pe_info'):
+        resample.run()
 
 
 def test_resample_fieldmap_requires_transform(inputs, tmp_path, monkeypatch):
