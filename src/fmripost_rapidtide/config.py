@@ -654,6 +654,8 @@ class workflow(_Config):
     force_resample = False
     """Generate the BOLD series rapidtide runs on from the raw BOLD series, even if
     fMRIPrep wrote it."""
+    resample_slfo = False
+    """Also write the voxelwise lagged sLFO regressor in each output space."""
     fmriprep_stc = 'auto'
     """Whether fMRIPrep slice-timing corrected the data: ``auto`` (read fMRIPrep's
     records), ``on`` or ``off``."""

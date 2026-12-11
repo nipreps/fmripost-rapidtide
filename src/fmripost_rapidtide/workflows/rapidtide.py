@@ -525,7 +525,11 @@ def init_rapidtide_confounds_wf(
     Outputs
     -------
     voxelwise_regressor
-        The 4D lagged sLFO regressor file.
+        The 4D lagged sLFO regressor file, as written to the output directory.
+    slfo
+        The 4D lagged sLFO regressor, in the BOLD reference space.
+    slfo_json
+        Its sidecar.
     """
 
     from niworkflows.engine.workflows import LiterateWorkflow as Workflow
@@ -555,6 +559,8 @@ def init_rapidtide_confounds_wf(
         niu.IdentityInterface(
             fields=[
                 'voxelwise_regressor',
+                'slfo',
+                'slfo_json',
             ]
         ),
         name='outputnode',
@@ -576,6 +582,10 @@ def init_rapidtide_confounds_wf(
             ('delay_map', 'lagtimesfile'),
             ('lagtcgenerator', 'lagtcgeneratorfile'),
             ('skip_vols', 'numskip'),
+        ]),
+        (retrolagtcs, outputnode, [
+            ('filter_file', 'slfo'),
+            ('filter_json', 'slfo_json'),
         ]),
     ])  # fmt:skip
 
