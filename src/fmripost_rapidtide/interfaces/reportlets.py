@@ -398,7 +398,7 @@ class _StatisticalMapInputSpecRPT(BaseInterfaceInputSpec):
     overlay = File(
         exists=True,
         mandatory=True,
-        desc='FC inflation time series',
+        desc='Map to plot',
     )
     underlay = File(
         exists=True,
@@ -414,6 +414,15 @@ class _StatisticalMapInputSpecRPT(BaseInterfaceInputSpec):
         'viridis',
         desc='Colormap',
         usedefault=True,
+    )
+    vmax_percentile = traits.Range(
+        low=0.0,
+        high=100.0,
+        exclusive_low=True,
+        desc=(
+            'Limit the color scale to this percentile of the absolute values in the mask, '
+            'so that a few extreme voxels do not wash out the rest of the map'
+        ),
     )
     out_report = File(
         'statistical_map_report.svg',
@@ -461,6 +470,12 @@ class StatisticalMapRPT(SimpleInterface):
 
         # Plot each cut axis
         plot_params = {}
+        if isdefined(self.inputs.vmax_percentile):
+            plot_params['vmax'] = _robust_vmax(
+                overlay_img,
+                mask_img,
+                self.inputs.vmax_percentile,
+            )
         for mode in list(order):
             plot_params['display_mode'] = mode
             plot_params['cut_coords'] = cuts[mode]
@@ -484,3 +499,20 @@ class StatisticalMapRPT(SimpleInterface):
         compose_view(bg_svgs=out_files, fg_svgs=None, out_file=out_file)
         self._results['out_report'] = out_file
         return runtime
+
+
+def _robust_vmax(overlay_img, mask_img, percentile):
+    """Return a percentile of the absolute nonzero overlay values in the mask, for a color limit.
+
+    Returns None, so that the plot chooses its own limit, if the mask holds no nonzero values.
+    """
+    import numpy as np
+
+    data = np.asanyarray(overlay_img.dataobj)
+    in_mask = np.asanyarray(mask_img.dataobj) > 0
+    values = np.abs(data[in_mask & (data != 0) & np.isfinite(data)])
+    if values.size == 0:
+        return None
+
+    vmax = float(np.percentile(values, percentile))
+    return vmax if vmax > 0 else None

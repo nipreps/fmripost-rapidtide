@@ -150,6 +150,7 @@ def init_rapidtide_map_reporting_wf(
     cmap: str = 'viridis',
     xlabel: str = 'Value',
     mask_label: str = 'Fitted voxels',
+    vmax_percentile: float | None = None,
     name: str = 'rapidtide_map_reporting_wf',
 ):
     """Generate rapidtide map reports.
@@ -169,6 +170,8 @@ def init_rapidtide_map_reporting_wf(
         What the map's values are, with their units, for the histogram's axis
     mask_label : :obj:`str`
         What the voxels in the mask are, for the histogram's legend
+    vmax_percentile : :obj:`float` or None
+        If given, limit the map's color scale to this percentile of its absolute values
     name : :obj:`str`
         Name of workflow (default: ``rapidtide_map_reporting_wf``)
 
@@ -205,7 +208,10 @@ def init_rapidtide_map_reporting_wf(
     ])  # fmt:skip
 
     comparison_plot = pe.Node(
-        StatisticalMapRPT(cmap=cmap),
+        StatisticalMapRPT(
+            cmap=cmap,
+            **({'vmax_percentile': vmax_percentile} if vmax_percentile else {}),
+        ),
         name='comparison_plot',
         mem_gb=0.1,
     )

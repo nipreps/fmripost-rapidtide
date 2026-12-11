@@ -1,4 +1,4 @@
-"""Tests for the sLFO regressor reportlet."""
+"""Tests for the rapidtide reportlets."""
 
 import json
 
@@ -48,3 +48,24 @@ def test_regressor_plot(tmp_path):
     assert result.outputs.out_report == str(tmp_path / 'regressor.svg')
     for label in ('Initial, unfiltered', 'Initial, filtered', 'Pass 3', 'Passband'):
         assert label in svg
+
+
+def test_robust_vmax():
+    """The color limit ignores the extreme tail, zeros and voxels outside the mask."""
+    import nibabel as nb
+
+    from fmripost_rapidtide.interfaces.reportlets import _robust_vmax
+
+    data = np.zeros((10, 10, 10), dtype=np.float32)
+    data[:5] = -np.linspace(1, 10, 500).reshape(5, 10, 10)
+    data[0, 0, 0] = -1000  # an extreme voxel
+    data[9, 9, 9] = 500  # outside the mask
+    mask = np.zeros_like(data, dtype=np.uint8)
+    mask[:5] = 1
+    affine = np.eye(4)
+
+    vmax = _robust_vmax(nb.Nifti1Image(data, affine), nb.Nifti1Image(mask, affine), 98)
+    assert 9 < vmax < 10.5
+
+    empty = nb.Nifti1Image(np.zeros_like(data), affine)
+    assert _robust_vmax(empty, nb.Nifti1Image(mask, affine), 98) is None

@@ -731,16 +731,24 @@ def init_denoise_single_run_wf(*, run: RunSetup):
     # Where denoising removed signal, over the BOLD reference
     passband = _passband()
     band = f'{passband[0]:g}-{passband[1]:g} Hz' if passband else 'in-band'
+    # A few voxels have extreme variance changes, so that map's color scale is limited
+    # to the 98th percentile of the absolute change
     denoising_maps = {
-        'variancechange': ['lfovariancechange', 'RdBu_r', f'Change in {band} variance (%)'],
-        'r2map': ['lfor2', 'hot', 'Variance explained by the sLFO (R\u00b2)'],
+        'variancechange': [
+            'lfovariancechange',
+            'RdBu_r',
+            f'Change in {band} variance (%)',
+            98,
+        ],
+        'r2map': ['lfor2', 'hot', 'Variance explained by the sLFO (R\u00b2)', None],
     }
-    for output, (metric, cmap, xlabel) in denoising_maps.items():
+    for output, (metric, cmap, xlabel, vmax_percentile) in denoising_maps.items():
         map_report_wf = init_rapidtide_map_reporting_wf(
             title=xlabel,
             metric=metric,
             cmap=cmap,
             xlabel=xlabel,
+            vmax_percentile=vmax_percentile,
             name=f'{output}_report_wf',
         )
         map_report_wf.inputs.inputnode.boldref = run_inputs.boldrefs['run']
