@@ -1019,7 +1019,7 @@ def init_warp_boldref_series_wf(
     )
     resample_maps = {
         map_name: pe.Node(
-            NiPostResampleImage(transforms=transforms, order=1),
+            NiPostResampleImage(transforms=transforms, order=1, output_dtype='float32'),
             name=f'resample_{map_name}',
         )
         for map_name in maps
