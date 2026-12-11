@@ -158,11 +158,10 @@ def init_bold_minimal_wf(
         (validate_bold, copy_xform, [('out_file', 'hdr_file')]),
         (copy_xform, outputnode, [('out_file', 'bold_minimal')]),
     ])  # fmt:skip
-    reason = (
-        "following *fMRIPrep*'s default behavior"
-        if stc.source == 'fmriprep defaults'
-        else 'as by *fMRIPrep*'
-    )
+    reason = {
+        'force': 'as requested with `--force slicetiming`',
+        'fmriprep defaults': "following *fMRIPrep*'s default behavior",
+    }.get(stc.source, 'as by *fMRIPrep*')
     workflow.__desc__ = (
         f'The raw BOLD series was slice-time corrected to {stc.tzero:0.3g}s with '
         f'`3dTshift` from AFNI [@afni, RRID:SCR_005927], {reason}. '

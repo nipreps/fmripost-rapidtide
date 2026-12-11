@@ -648,17 +648,22 @@ class workflow(_Config):
     autorespdelete = None
     """Attempt to detect and remove respiratory signal that strays into the LFO band."""
     err_on_warn = False
-    """Cast Rapidtide warnings to errors."""
+    """Raise an error, instead of a warning, when the pipeline's checks of its inputs
+    or outputs fail."""
     average_over_runs = False
     """Whether to average lag maps over runs or not. Disabled until it works."""
-    force_resample = False
-    """Generate the BOLD series rapidtide runs on from the raw BOLD series, even if
-    fMRIPrep wrote it."""
     resample_slfo = False
     """Also write the voxelwise lagged sLFO regressor in each output space."""
+    force = []
+    """Force selected processing choices: ``resample`` (generate every output from the
+    raw BOLD series, even those fMRIPrep wrote), ``slicetiming`` or ``fmap-jacobian``
+    (apply them whatever fMRIPrep's records say)."""
     ignore = []
-    """Parts of the resampling workflow to skip, whatever fMRIPrep did:
-    ``slicetiming`` and/or ``fmap-jacobian``."""
+    """Ignore selected aspects of the input dataset: ``slicetiming`` or
+    ``fmap-jacobian`` (do not apply them, whatever fMRIPrep's records say)."""
+    cifti_output = None
+    """Process fMRIPrep's CIFTI dense time series at ``'91k'`` or ``'170k'``
+    grayordinates. Not supported by fMRIPost-rapidtide yet."""
     dummy_scans = None
     """Set a number of initial scans to be considered nonsteady states."""
     slice_time_ref = 0.5
@@ -843,18 +848,21 @@ def init_spaces(checkpoint=True):
     """Initialize the :attr:`~workflow.spaces` setting."""
     from niworkflows.utils.spaces import Reference, SpatialReferences
 
-    # Without --output-spaces, write the denoised series in MNI152NLin6Asym at 2 mm.
-    # An empty --output-spaces (already checkpointed by OutputReferencesAction) means
-    # no denoised series are written.
+    from fmripost_rapidtide.utils.processing import DEFAULT_OUTPUT_SPACES
+
+    # Without --output-spaces, write outputs in the default spaces. An empty
+    # --output-spaces (already checkpointed by OutputReferencesAction) means no outputs.
     spaces = execution.output_spaces
     if spaces is None:
-        spaces = SpatialReferences([Reference('MNI152NLin6Asym', {'res': '2'})])
+        spaces = SpatialReferences(
+            [Reference(space, dict(spec)) for space, spec in DEFAULT_OUTPUT_SPACES]
+        )
     elif not isinstance(spaces, SpatialReferences):
         spaces = SpatialReferences(
             [ref for s in spaces.split(' ') if s for ref in Reference.from_string(s)]
         )
 
-    # The cached references are the output spaces (see workflows.base.get_output_spaces)
+    # The cached references are the output spaces (see utils.planning.get_output_spaces)
     if checkpoint and not spaces.is_cached():
         spaces.checkpoint()
 

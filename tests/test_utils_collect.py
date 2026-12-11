@@ -8,6 +8,20 @@ from niworkflows.utils.testing import generate_bids_skeleton
 
 from fmripost_rapidtide.utils.collect import collect_run, collect_runs
 
+
+@pytest.fixture(autouse=True)
+def _processing_space(monkeypatch):
+    """Run these tests with the processing space of ICA-AROMA (MNI152NLin6Asym, 2 mm).
+
+    The shared modules are the same in every fMRIPost pipeline; only
+    :mod:`fmripost_rapidtide.utils.processing` differs, so it is pinned here.
+    """
+    from fmripost_rapidtide.utils import processing
+
+    monkeypatch.setattr(processing, 'PROCESSING_SPACE', ('MNI152NLin6Asym', {'res': '2'}))
+    monkeypatch.setattr(processing, 'REQUIRED_REFERENCES', ())
+
+
 ANAT = [
     {'desc': 'preproc', 'suffix': 'T1w'},
     {'desc': 'brain', 'suffix': 'mask'},
@@ -69,12 +83,6 @@ FUNC_FULL_EXTRA = [
     {**RUN, 'desc': 'confounds', 'suffix': 'timeseries', 'extension': '.tsv'},
     {
         **RUN,
-        'desc': 'preproc',
-        'suffix': 'bold',
-        'metadata': {'SliceTimingCorrected': True, 'StartTime': 0.5},
-    },
-    {
-        **RUN,
         'space': 'MNI152NLin6Asym',
         'res': '2',
         'desc': 'preproc',
@@ -104,8 +112,6 @@ FUNC_FMAP = [
 ]
 
 BOLD_MNI6 = 'sub-01_task-rest_run-1_space-MNI152NLin6Asym_res-2_desc-preproc_bold.nii.gz'
-BOLD_FUNC = 'sub-01_task-rest_run-1_desc-preproc_bold.nii.gz'
-MASK_FUNC = 'sub-01_task-rest_run-1_desc-brain_mask.nii.gz'
 
 
 def _make(tmp_path, name, layout):
@@ -142,10 +148,10 @@ def test_collect_run_full(tmp_path):
         {'01': {'anat': ANAT, 'fmap': FMAP, 'func': FUNC_MINIMAL + FUNC_FULL_EXTRA + FUNC_FMAP}},
     )
 
-    assert _names(collect_runs('01', fmriprep_dir=root)) == [BOLD_FUNC]
+    assert _names(collect_runs('01', fmriprep_dir=root)) == [BOLD_MNI6]
 
     inputs = collect_run(
-        root / 'sub-01' / 'func' / BOLD_FUNC,
+        root / 'sub-01' / 'func' / BOLD_MNI6,
         fmriprep_dirs=[root],
         references=[('MNI152NLin2009cAsym', {})],
     )
@@ -167,7 +173,7 @@ def test_collect_run_full(tmp_path):
     ]
     assert _names(inputs.confounds) == 'sub-01_task-rest_run-1_desc-confounds_timeseries.tsv'
     assert _names(inputs.bold_mask) == 'sub-01_task-rest_run-1_desc-brain_mask.nii.gz'
-    assert len(inputs.preproc_sidecars) == 3
+    assert len(inputs.preproc_sidecars) == 2
 
     # Fieldmap
     assert inputs.fmap_id == 'auto00000'
@@ -178,10 +184,8 @@ def test_collect_run_full(tmp_path):
         'sub-01_fmapid-auto00000_desc-coeff_fieldmap.nii.gz',
     ]
 
-    # Preprocessed BOLD per reference; the processing and FC inflation spaces are
-    # always included
+    # Preprocessed BOLD per reference; the processing space is always included
     assert _names(inputs.preproc) == {
-        'func': {'bold': BOLD_FUNC, 'mask': MASK_FUNC},
         'MNI152NLin6Asym:res-2': {
             'bold': BOLD_MNI6,
             'mask': 'sub-01_task-rest_run-1_space-MNI152NLin6Asym_res-2_desc-brain_mask.nii.gz',
@@ -218,8 +222,7 @@ def test_collect_run_minimal(tmp_path):
     assert inputs.coreg_chain is not None
     assert inputs.confounds is None
     assert inputs.preproc_sidecars == ()
-    # The boldref-space brain mask is found, but no preprocessed BOLD series
-    assert _names(inputs.preproc) == {'func': {'mask': MASK_FUNC}}
+    assert inputs.preproc == {}
     assert inputs.fmap_id is None
     assert inputs.fieldmap == {}
     assert 'MNI152NLin6Asym' in inputs.anat2std
@@ -408,7 +411,7 @@ def test_collect_run_sidecars_from_several_datasets(tmp_path):
         'sub-01_task-rest_run-1_space-T1w_desc-preproc_bold.json',
         'sub-01_task-rest_run-1_space-MNI152NLin6Asym_res-2_desc-preproc_bold.json',
     ]
-    assert sorted(inputs.preproc) == ['MNI152NLin6Asym:res-2', 'T1w', 'func']
+    assert sorted(inputs.preproc) == ['MNI152NLin6Asym:res-2', 'T1w']
     assert inputs.confounds is not None
 
     # Dataset order sets the order of the sidecars
@@ -520,8 +523,8 @@ def test_collect_run_entities_do_not_leak(tmp_path):
             *(path for found in inputs.preproc.values() for path in found.values()),
             inputs.cifti,
         ]
-        assert len(inputs.preproc_sidecars) == 3
-        assert len(inputs.preproc) == 3
+        assert len(inputs.preproc_sidecars) == 2
+        assert len(inputs.preproc) == 2
         for path in files:
             assert _names(path).startswith(f'{prefix}_'), path
             assert ('acq-mb' in _names(path)) == ('acq-mb' in prefix), path
@@ -536,8 +539,9 @@ def test_collect_run_multi_echo(tmp_path):
     stc = {'SliceTimingCorrected': True, 'StartTime': 0.5}
     func = [
         *FUNC_MINIMAL,
-        # FUNC_FULL_EXTRA has the combined series in the space of the BOLD reference
         *FUNC_FULL_EXTRA,
+        # The combined series in the space of the BOLD reference (--output-spaces func)
+        {**RUN, 'desc': 'preproc', 'suffix': 'bold', 'metadata': stc},
         {**RUN, 'suffix': 'T2starmap'},
     ]
     for echo in (1, 2, 3):
