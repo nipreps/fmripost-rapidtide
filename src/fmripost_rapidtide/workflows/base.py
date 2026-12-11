@@ -690,9 +690,7 @@ def init_denoise_single_run_wf(*, run: RunSetup):
     mem_gb = run.mem_gb
 
     workflow = Workflow(name=_get_wf_name(run.name_source, 'rapidtide_denoise'))
-    workflow.__postdesc__ = """\
-Identification and removal of traveling wave artifacts was performed using rapidtide.
-"""
+    workflow.__postdesc__ = ''
 
     inputnode = pe.Node(
         niu.IdentityInterface(
@@ -767,10 +765,10 @@ Identification and removal of traveling wave artifacts was performed using rapid
             (denoised_warps[space_plan.key], ds_denoised_bold, [('outputnode.bold', 'in_file')]),
         ])  # fmt:skip
 
-    if run.outputs:
+    resampled = [space_plan.key for space_plan in run.outputs if space_plan.kind != 'func']
+    if resampled:
         workflow.__postdesc__ += (
-            'The denoised BOLD series was resampled to '
-            f'{", ".join(space_plan.key for space_plan in run.outputs)} '
+            f'The denoised BOLD series was resampled to {", ".join(resampled)} '
             "with *fMRIPrep*'s coregistration and normalization transforms.\n"
         )
 

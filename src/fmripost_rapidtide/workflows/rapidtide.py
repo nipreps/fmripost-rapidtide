@@ -476,9 +476,6 @@ def init_rapidtide_confounds_wf(
     from fmripost_rapidtide.interfaces.rapidtide import RetroLagTCS
 
     workflow = Workflow(name=_get_wf_name(bold_file, 'confounds'))
-    workflow.__postdesc__ = """\
-Identification and removal of traveling wave artifacts was performed using rapidtide.
-"""
 
     inputnode = pe.Node(
         niu.IdentityInterface(

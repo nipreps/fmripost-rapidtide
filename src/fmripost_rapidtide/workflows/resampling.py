@@ -302,8 +302,9 @@ def init_bold_resample_wf(
         (resample_mask, outputnode, [('out_file', 'bold_mask')]),
     ])  # fmt:skip
 
+    target_name = 'its BOLD reference' if plan.kind == 'func' else plan.key
     workflow.__desc__ = (
-        f'The BOLD series was resampled to {plan.key} in a single step with *nipost* '
+        f'The BOLD series was resampled to {target_name} in a single step with *nipost* '
         f'{_nipost_version()}, '
         f"combining {_chain_description(plan.kind)} with *fMRIPrep*'s transforms.{sdc}\n"
     )
