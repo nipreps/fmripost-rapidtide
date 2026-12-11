@@ -74,3 +74,31 @@ def test_rapidtide_confounds_mismatch(tmp_path, monkeypatch):
     in_files = [_write(tmp_path, 'movingregressor', ['pass1'], np.ones(N_VOLUMES + 1), freq=1.0)]
     with pytest.raises(ValueError, match='cannot be matched'):
         RapidtideConfounds(in_files=in_files, n_volumes=N_VOLUMES, repetition_time=TR).run()
+
+
+def test_rapidtide_oversampled(tmp_path, monkeypatch):
+    """Oversampled series with the same sampling are combined, with their sampling kept."""
+    from fmripost_rapidtide.interfaces.confounds import RapidtideOversampled
+
+    monkeypatch.chdir(tmp_path)
+    in_files = [
+        _write(tmp_path, 'oversampledmovingregressor', ['pass1', 'pass2'], np.ones((40, 2)), 2.0),
+        _write(tmp_path, 'sLFOamplitude', ['filteredRMS', 'linearfit'], np.zeros((40, 2)), 2.0),
+    ]
+    result = RapidtideOversampled(in_files=in_files).run()
+
+    data = np.loadtxt(result.outputs.out_file)
+    assert data.shape == (40, 4)
+    meta = result.outputs.metadata
+    assert meta['Columns'] == [
+        'slfo_pass1',
+        'slfo_pass2',
+        'slfo_amplitude',
+        'slfo_amplitude_linearfit',
+    ]
+    assert meta['SamplingFrequency'] == 2.0
+
+    # Series sampled differently cannot share the file
+    in_files.append(_write(tmp_path, 'sLFOamplitude', ['filteredRMS'], np.zeros(41), 2.0))
+    with pytest.raises(ValueError, match='sampled differently'):
+        RapidtideOversampled(in_files=in_files).run()

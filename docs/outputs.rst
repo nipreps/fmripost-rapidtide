@@ -81,7 +81,8 @@ Files without a ``space`` entity are in the run's BOLD reference space, where ra
       sub-<label>_[specifiers]_desc-delay_boldmap.nii.gz
       sub-<label>_[specifiers]_desc-strength_boldmap.nii.gz
       sub-<label>_[specifiers]_desc-sLFO_bold.nii.gz
-      sub-<label>_[specifiers]_desc-sLFOamplitude_timeseries.tsv.gz
+      sub-<label>_[specifiers]_recording-oversampled_desc-sLFO_timeseries.tsv.gz
+      sub-<label>_[specifiers]_recording-oversampled_desc-sLFO_timeseries.json
       sub-<label>_[specifiers]_desc-denoised_bold.nii.gz
       sub-<label>_[specifiers]_space-<label>_desc-delay_boldmap.nii.gz
       sub-<label>_[specifiers]_space-<label>_desc-denoised_bold.nii.gz
@@ -93,6 +94,13 @@ and the delayed sLFO regressor.
 the BOLD series with those regressors removed.
 The denoised series and the delay map are resampled to each requested output space
 (``space-<label>``) with *fMRIPrep*'s coregistration and normalization transforms.
+
+``recording-oversampled_desc-sLFO_timeseries`` holds the series rapidtide computes at its
+oversampled rate, a multiple of the BOLD sampling rate: the sLFO regressor used in each pass
+(``slfo_pass<n>``), and the amplitude of the sLFO over the scan (``slfo_amplitude``) with its linear
+fit (``slfo_amplitude_linearfit``).
+As for other continuous recordings in BIDS, the file has no header row; its sidecar gives the
+``Columns``, the ``SamplingFrequency`` and the ``StartTime``.
 
 **Regularly gridded outputs (images)**.
 Volumetric output spaces labels (``<label>`` above, and in the following) include

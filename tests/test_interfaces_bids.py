@@ -1,5 +1,6 @@
 """Tests for fmripost_rapidtide.interfaces.bids."""
 
+import gzip
 from pathlib import Path
 
 import nibabel as nb
@@ -31,14 +32,24 @@ RUN = 'sub-01_ses-1_task-rest_dir-AP_run-01_part-mag'
             f'{RUN}_desc-delay_boldmap.nii.gz',
         ),
         (
-            'regressor.tsv',
-            {'desc': 'regressor', 'suffix': 'timeseries', 'extension': '.tsv'},
-            f'{RUN}_desc-regressor_timeseries.tsv',
+            'confounds.tsv',
+            {'desc': 'confounds', 'suffix': 'timeseries', 'extension': '.tsv'},
+            f'{RUN}_desc-confounds_timeseries.tsv',
         ),
         (
-            'metrics.tsv',
-            {'desc': 'confounds', 'suffix': 'metrics', 'extension': '.tsv'},
-            f'{RUN}_desc-confounds_metrics.tsv',
+            'slfo.tsv.gz',
+            {
+                'recording': 'oversampled',
+                'desc': 'sLFO',
+                'suffix': 'timeseries',
+                'extension': '.tsv.gz',
+            },
+            f'{RUN}_recording-oversampled_desc-sLFO_timeseries.tsv.gz',
+        ),
+        (
+            'metrics.json',
+            {'desc': 'fcinflation', 'suffix': 'metrics', 'extension': '.json'},
+            f'{RUN}_desc-fcinflation_metrics.json',
         ),
     ],
 )
@@ -53,7 +64,11 @@ def test_derivatives_names_keep_run_entities(tmp_path, in_name, entities, expect
         image.to_filename(in_file)
     else:
         source.write_text('')
-        in_file.write_text('a\n1\n')
+        if in_name.endswith('.gz'):
+            with gzip.open(in_file, 'wt') as fobj:
+                fobj.write('1\n')
+        else:
+            in_file.write_text('a\n1\n')
 
     sink = DerivativesDataSink(
         base_directory=str(tmp_path / 'out'),

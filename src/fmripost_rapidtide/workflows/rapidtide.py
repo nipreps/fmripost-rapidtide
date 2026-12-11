@@ -91,6 +91,7 @@ def init_rapidtide_fit_wf(
     from niworkflows.engine.workflows import LiterateWorkflow as Workflow
 
     from fmripost_rapidtide.interfaces.bids import DerivativesDataSink
+    from fmripost_rapidtide.interfaces.confounds import RapidtideOversampled
     from fmripost_rapidtide.interfaces.nilearn import SplitDseg
     from fmripost_rapidtide.interfaces.rapidtide import Rapidtide
     from fmripost_rapidtide.interfaces.reportlets import RegressorPlotRPT
@@ -122,7 +123,7 @@ def init_rapidtide_fit_wf(
                 'valid_mask',
                 'run_options',
                 'strength_map',
-                'slfo_amplitude',
+                'oversampled_timeseries',
                 'runoptions',
                 'timeseries',
             ],
@@ -263,21 +264,34 @@ def init_rapidtide_fit_wf(
         (ds_strength_map, outputnode, [('out_file', 'strength_map')]),
     ])  # fmt:skip
 
-    ds_slfo_amplitude = pe.Node(
+    # rapidtide's series at its oversampled rate, in one file
+    collect_oversampled = pe.Node(
+        niu.Merge(2),
+        name='collect_oversampled',
+        run_without_submitting=True,
+    )
+    combine_oversampled = pe.Node(RapidtideOversampled(), name='combine_oversampled')
+    ds_oversampled = pe.Node(
         DerivativesDataSink(
-            compress=True,
-            desc='sLFOamplitude',
+            recording='oversampled',
+            desc='sLFO',
             suffix='timeseries',
+            extension='.tsv.gz',
         ),
-        name='ds_slfo_amplitude',
+        name='ds_oversampled',
         run_without_submitting=True,
     )
     workflow.connect([
-        (rapidtide, ds_slfo_amplitude, [
-            ('slfoamplitude', 'in_file'),
-            (('slfoamplitude_json', load_json), 'meta_dict'),
+        (rapidtide, collect_oversampled, [
+            ('passregressors', 'in1'),
+            ('slfoamplitude', 'in2'),
         ]),
-        (ds_slfo_amplitude, outputnode, [('out_file', 'slfo_amplitude')]),
+        (collect_oversampled, combine_oversampled, [('out', 'in_files')]),
+        (combine_oversampled, ds_oversampled, [
+            ('out_file', 'in_file'),
+            ('metadata', 'meta_dict'),
+        ]),
+        (ds_oversampled, outputnode, [('out_file', 'oversampled_timeseries')]),
     ])  # fmt:skip
 
     # title, figure desc, colormap, axis label, and whether the map cannot be negative

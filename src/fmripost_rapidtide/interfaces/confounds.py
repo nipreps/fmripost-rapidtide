@@ -297,3 +297,111 @@ def _read_confounds(in_file, n_volumes, repetition_time):
             break
 
     return out
+
+
+#: rapidtide's time series sampled at its oversampled rate, by ``desc`` entity
+RAPIDTIDE_OVERSAMPLED = {
+    'oversampledmovingregressor': {
+        r'pass(?P<n>\d+)': (
+            'slfo_pass{n}',
+            'The sLFO regressor used in pass {n} of the delay estimation',
+        ),
+    },
+    'sLFOamplitude': {
+        'filteredRMS': (
+            'slfo_amplitude',
+            'Root mean square amplitude of the band-pass filtered sLFO regressor',
+        ),
+        'linearfit': (
+            'slfo_amplitude_linearfit',
+            'Linear fit of slfo_amplitude over the scan',
+        ),
+    },
+}
+
+
+class _RapidtideOversampledInputSpec(BaseInterfaceInputSpec):
+    in_files = traits.List(
+        traits.Str,
+        mandatory=True,
+        desc="rapidtide's oversampled time series (TSV files, each with a JSON sidecar)",
+    )
+
+
+class _RapidtideOversampledOutputSpec(TraitedSpec):
+    out_file = File(exists=True, desc='Headerless, gzipped TSV, one column per series')
+    metadata = traits.Dict(desc='Sampling, column names and descriptions, for the sidecar')
+
+
+class RapidtideOversampled(SimpleInterface):
+    """Combine rapidtide's oversampled time series into one file.
+
+    The file follows the BIDS convention for continuous recordings: no header row, with
+    ``Columns``, ``SamplingFrequency`` and ``StartTime`` in the sidecar.
+    """
+
+    input_spec = _RapidtideOversampledInputSpec
+    output_spec = _RapidtideOversampledOutputSpec
+
+    def _run_interface(self, runtime):
+        import json
+        import os
+        import re
+
+        import numpy as np
+
+        columns, data, sampling = [], [], None
+        metadata = {}
+        for in_file in self.inputs.in_files:
+            match = re.search(r'_desc-([A-Za-z0-9]+)_timeseries\.tsv(\.gz)?$', in_file)
+            if not match or match.group(1) not in RAPIDTIDE_OVERSAMPLED:
+                continue
+
+            with open(re.sub(r'\.tsv(\.gz)?$', '.json', in_file)) as fobj:
+                meta = json.load(fobj)
+
+            values = np.loadtxt(in_file, ndmin=2)
+            this_sampling = (
+                float(meta['SamplingFrequency']),
+                float(meta.get('StartTime', 0.0)),
+                values.shape[0],
+            )
+            if sampling is None:
+                sampling = this_sampling
+            elif not np.allclose(sampling, this_sampling, rtol=1e-6):
+                raise ValueError(
+                    f'{os.path.basename(in_file)} is sampled differently '
+                    f'(frequency, start time, rows: {this_sampling}) from the other '
+                    f'oversampled series {sampling}'
+                )
+
+            names = meta.get('Columns') or [f'column{i}' for i in range(values.shape[1])]
+            for i_col, column in enumerate(names):
+                for pattern, (template, description) in RAPIDTIDE_OVERSAMPLED[
+                    match.group(1)
+                ].items():
+                    col_match = re.fullmatch(pattern, column)
+                    if col_match:
+                        name = template.format(**col_match.groupdict())
+                        columns.append(name)
+                        data.append(values[:, i_col])
+                        metadata[name] = {
+                            'Description': description.format(**col_match.groupdict()),
+                        }
+                        break
+
+        if sampling is None:
+            raise ValueError('None of the input files is an oversampled rapidtide time series')
+
+        out_file = os.path.abspath('rapidtide_oversampled.tsv.gz')
+        np.savetxt(out_file, np.column_stack(data), delimiter='\t', fmt='%.8g')
+        metadata.update(
+            {
+                'SamplingFrequency': sampling[0],
+                'StartTime': sampling[1],
+                'Columns': columns,
+            },
+        )
+        self._results['out_file'] = out_file
+        self._results['metadata'] = metadata
+        return runtime
