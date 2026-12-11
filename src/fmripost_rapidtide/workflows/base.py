@@ -868,7 +868,7 @@ def init_denoise_single_run_wf(*, run: RunSetup):
         workflow.__postdesc__ += (
             f'The denoised BOLD series and the delay map were resampled to '
             f"{list_to_str(resampled)} with *fMRIPrep*'s coregistration and "
-            'normalization transforms.\n'
+            'normalization transforms (the delay map with nearest-neighbor interpolation).\n'
         )
 
     # Generate voxel-wise regressors file(s)
@@ -974,7 +974,7 @@ def init_warp_boldref_series_wf(
     bold_mask
         Brain mask in the target space.
     <map>
-        For each name in ``maps``, the map in the target space (linear interpolation).
+        For each name in ``maps``, the map in the target space (nearest-neighbor interpolation).
 
     """
     import nibabel as nb
@@ -1019,7 +1019,8 @@ def init_warp_boldref_series_wf(
     )
     resample_maps = {
         map_name: pe.Node(
-            NiPostResampleImage(transforms=transforms, order=1, output_dtype='float32'),
+            # Nearest neighbor, so voxels where the fit failed (0) do not blend into fitted ones
+            NiPostResampleImage(transforms=transforms, order=0, output_dtype='float32'),
             name=f'resample_{map_name}',
         )
         for map_name in maps

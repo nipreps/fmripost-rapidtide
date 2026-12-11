@@ -93,7 +93,9 @@ and the delayed sLFO regressor.
 ``desc-sLFO_bold`` holds the delayed sLFO regressor of each voxel, and ``desc-denoised_bold`` is
 the BOLD series with those regressors removed.
 The denoised series and the delay map are resampled to each requested output space
-(``space-<label>``) with *fMRIPrep*'s coregistration and normalization transforms.
+(``space-<label>``) with *fMRIPrep*'s coregistration and normalization transforms;
+the delay map uses nearest-neighbor interpolation, so that voxels without a delay estimate (0)
+do not blend into neighboring estimates.
 
 ``recording-oversampled_desc-sLFO_timeseries`` holds the series rapidtide computes at its
 oversampled rate, a multiple of the BOLD sampling rate: the sLFO regressor used in each pass
