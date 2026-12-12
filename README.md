@@ -3,7 +3,7 @@
 [![PyPI - Version](https://img.shields.io/pypi/v/fmripost-rapidtide.svg)](https://pypi.org/project/fmripost-rapidtide/)
 [![PyPI - Python Version](https://img.shields.io/pypi/pyversions/fmripost-rapidtide.svg)](https://pypi.org/project/fmripost-rapidtide/)
 [![Docker Image](https://img.shields.io/badge/docker-nipreps/fmripost--rapidtide-brightgreen.svg?logo=docker&style=flat)](https://hub.docker.com/r/nipreps/fmripost-rapidtide/tags)
-[![Documentation](https://readthedocs.org/projects/fmripost-rapidtide/badge/?version=latest)](https://fmripost-rapidtide.readthedocs.io/latest/)
+[![Documentation](https://readthedocs.org/projects/fmripost-rapidtide/badge/?version=latest)](https://fmripost-rapidtide.readthedocs.io/en/latest/)
 [![Test Status](https://github.com/nipreps/fmripost-rapidtide/actions/workflows/test.yml/badge.svg)](https://github.com/nipreps/fmripost-rapidtide/actions/workflows/test.yml)
 [![Codecov](https://codecov.io/gh/nipreps/fmripost-rapidtide/branch/main/graph/badge.svg)](https://app.codecov.io/gh/nipreps/fmripost-rapidtide)
 [![License](https://img.shields.io/github/license/nipreps/fmripost-rapidtide)](https://github.com/nipreps/fmripost-rapidtide/blob/main/LICENSE)
@@ -50,7 +50,7 @@ must be installed separately:
 pip install fmripost-rapidtide
 ```
 
-See the [installation guide](https://fmripost-rapidtide.readthedocs.io/latest/installation.html)
+See the [installation guide](https://fmripost-rapidtide.readthedocs.io/en/latest/installation.html)
 for details.
 
 ## Usage
@@ -68,7 +68,7 @@ fmripost-rapidtide /data/bids /data/derivatives/fmripost-rapidtide participant \
 
 With Docker, mount the data folders into the container and pass the same arguments
 after the image name.
-See the [usage notes](https://fmripost-rapidtide.readthedocs.io/latest/usage.html)
+See the [usage notes](https://fmripost-rapidtide.readthedocs.io/en/latest/usage.html)
 for every option.
 
 ## Documentation
