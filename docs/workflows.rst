@@ -38,6 +38,60 @@ with *fMRIPrep*'s coregistration and normalization transforms.
 The functional connectivity inflation confounds and the carpet plots are always computed
 in ``MNI152NLin6Asym`` at 2 mm, so only *fMRIPrep*'s transforms to that space are needed.
 
+Combining delay maps across runs
+--------------------------------
+
+Delay maps estimated from a single run are noisy.
+With ``--combine-delays mean`` or ``--combine-delays pca``, the delay maps of the runs
+are combined, and each run is denoised with the combined map:
+
+1.  rapidtide is fit on each run, as above.
+2.  Each run's delay map is resampled, within the voxels rapidtide fit, to the delay space
+    (``--delay-space``, written as for ``--output-spaces``) with linear interpolation.
+3.  The maps are averaged (``mean``), or fit with a rank-one model whose map and run weights
+    come from the first component of an uncentered principal component analysis of the
+    voxels valid in every run (``pca``).
+    Only voxels valid in at least half of the runs are combined.
+4.  The combined map is resampled back to the BOLD reference of each run,
+    where it replaces the run's own delays in the voxels it covers.
+5.  rapidtide is fit on each run again, with its delays fixed to that map
+    (``--initialdelay <map> --nodelayfit``), which re-estimates the sLFO regressor.
+6.  The run is denoised with the new regressor, shifted by the combined delays,
+    without *retroregress*'s refinement of the delays.
+
+The delay space decides which runs are combined:
+
+``session``, ``subject``
+    *fMRIPrep*'s BOLD reference shared by the runs of a session or subject
+    (``--bold-coreg-level session`` or ``subject``), sampled at the resolution of the BOLD
+    series. Runs are combined when they share that reference, and their maps are resampled
+    with the run-to-session (or run-to-subject) transform only.
+``T1w``/``anat`` (default)
+    The anatomical reference, sampled at the resolution of the BOLD series.
+    Runs are combined when they share an anatomical reference, so sessions with their own
+    anatomical reference are combined separately.
+Templates (e.g., ``MNI152NLin6Asym:res-2``)
+    All runs of the subject are combined.
+    *fMRIPrep*'s transforms to and from the template are needed.
+
+A run that shares the delay space with no other run is denoised with its own delay map,
+with a warning (an error with ``--error-on-warnings``).
+``--combine-delays`` cannot be used with ``--fixdelay``, or with a ``--searchrange`` wider
+than rapidtide's default of -30 to 30 s: rapidtide refuses ``--searchrange`` with
+``--nodelayfit``, so the second fit always uses its default range, which must hold every
+combined delay.
+
+The report shows how well the runs' delay maps agree, in the delay space:
+
+- the spatial correlation and the median absolute difference, in seconds, of the delays of
+  each pair of runs, in the voxels valid in both. The correlation shows whether the runs
+  share a pattern of delays; the difference also shows a run whose delays are shifted or
+  scaled relative to the others;
+- the standard deviation of the runs' delays in each voxel valid in at least two runs;
+- the number of runs valid in each voxel.
+
+Each run's own delay map, from the first fit, is shown in its section of the report.
+
 *fMRIPrep*'s CIFTI dense time series (``--cifti-output``) are not supported yet:
 rapidtide removes the sLFO voxel by voxel, with the delay map it estimates in the
 BOLD reference, and that map cannot be mapped to grayordinates with the transforms

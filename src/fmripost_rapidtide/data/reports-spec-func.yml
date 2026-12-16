@@ -26,6 +26,27 @@ sections:
       desc: '[aggr,nonaggr,orthaggr]carpetplot'
       extension: [.html]
       suffix: bold
+- name: Delay maps combined across runs
+  ordering: session,space
+  reportlets:
+  - bids: {datatype: figures, desc: delaysimilarity, suffix: boldmap}
+    title: Similarity of the runs' delay maps
+    caption: With --combine-delays, each run's delay map was resampled to the delay space
+      (--delay-space) before the maps were combined. Left, the spatial correlation of the delays
+      of each pair of runs, in the voxels valid in both; right, the median absolute difference
+      of their delays, in seconds. The correlation shows whether the runs share a spatial
+      pattern of delays; the difference also shows runs whose delays are shifted or scaled
+      relative to the others, which the correlation ignores.
+  - bids: {datatype: figures, desc: delayspread, suffix: boldmap}
+    title: Spread of the delays across runs
+    caption: The standard deviation, in seconds, of the runs' delays in each voxel valid in at
+      least two runs, in the delay space. The combined map is less certain where the runs
+      disagree.
+  - bids: {datatype: figures, desc: delaycoverage, suffix: boldmap}
+    title: Runs valid in each voxel
+    caption: The number of runs whose delays were valid in each voxel, in the delay space.
+      Voxels valid in fewer than half of the runs were not combined, and kept each run's own delay.
+
 - name: About
   nested: true
   reportlets:

@@ -43,6 +43,14 @@ ANAT = [
         'suffix': 'xfm',
         'extension': '.h5',
     },
+    # fMRIPrep writes both directions; only one here, to test each
+    {
+        'from': 'MNI152NLin6Asym',
+        'to': 'T1w',
+        'mode': 'image',
+        'suffix': 'xfm',
+        'extension': '.h5',
+    },
 ]
 
 FMAP = [
@@ -200,6 +208,9 @@ def test_collect_run_full(tmp_path):
     assert _names(inputs.anat2std) == {
         'MNI152NLin2009cAsym': 'sub-01_from-T1w_to-MNI152NLin2009cAsym_mode-image_xfm.h5',
         'MNI152NLin6Asym': 'sub-01_from-T1w_to-MNI152NLin6Asym_mode-image_xfm.h5',
+    }
+    assert _names(inputs.std2anat) == {
+        'MNI152NLin6Asym': 'sub-01_from-MNI152NLin6Asym_to-T1w_mode-image_xfm.h5',
     }
     assert _names(inputs.anat['dseg']) == 'sub-01_dseg.nii.gz'
     assert _names(inputs.anat['tpms']) == [

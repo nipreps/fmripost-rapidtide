@@ -49,6 +49,7 @@ from fmripost_rapidtide.workflows.runs import (
     collect_bold_files,
     get_nss,
     space_slug,
+    warn_or_raise,
 )
 
 __all__ = ['bold_filters', 'clean_datasinks', 'collect_bold_files', 'get_nss']
@@ -142,20 +143,22 @@ def init_single_subject_wf(subject_id: str):
         corrections.
     6.  Warp the anatomical segmentation to the BOLD reference space.
     7.  Run rapidtide on the BOLD reference-space data.
-    8.  Denoise the BOLD series in the BOLD reference space, and resample the denoised
+    8.  With ``--combine-delays``, combine the delay maps of the runs in the delay space
+        (``--delay-space``), and run rapidtide again on each run with its delays fixed
+        to the combined map (see :func:`~.delays.init_combine_delays_wf`).
+    9.  Denoise the BOLD series in the BOLD reference space, and resample the denoised
         series to the requested output spaces.
-    9.  Create reportlets.
+    10. Create reportlets.
 
     """
-    from nipype.interfaces import utility as niu
     from niworkflows.engine.workflows import LiterateWorkflow as Workflow
     from niworkflows.interfaces.bids import BIDSInfo
     from niworkflows.interfaces.nilearn import NILEARN_VERSION
 
     from fmripost_rapidtide.interfaces.bids import DerivativesDataSink
-    from fmripost_rapidtide.interfaces.nilearn import MeanImage
     from fmripost_rapidtide.interfaces.reportlets import AboutSummary, SubjectSummary
     from fmripost_rapidtide.utils.collect import drop_echo
+    from fmripost_rapidtide.workflows.rapidtide import init_rapidtide_fit_wf
 
     check_cifti_output()
     spaces = config.workflow.spaces
@@ -265,24 +268,57 @@ Functional data postprocessing
 """
     workflow.__desc__ += func_pre_desc
 
-    denoise_within_run = (len(bold_files) == 1) or not config.workflow.average_over_runs
-    if not denoise_within_run:
-        # Average the lag map across runs before denoising
-        # XXX: This won't actually work, since they aren't in the same boldref space.
-        merge_lag_maps = pe.Node(
-            niu.Merge(len(bold_files)),
-            name='merge_lag_maps',
+    runs = [prepare_run(bold_file) for bold_file in bold_files]
+    combined = set()
+    groups = []
+    method = config.workflow.combine_delays
+    if method:
+        from fmripost_rapidtide.utils.delays import (
+            DEFAULT_DELAY_SPACE,
+            parse_delay_space,
+            plan_delay_groups,
         )
-        average_lag_map = pe.Node(
-            MeanImage(),
-            name='average_lag_map',
+        from fmripost_rapidtide.workflows.delays import describe_delay_combination
+
+        space, spec = parse_delay_space(config.workflow.delay_space or DEFAULT_DELAY_SPACE)
+        for group in plan_delay_groups(runs, space, spec):
+            if len(group.runs) < 2:
+                warn_or_raise(
+                    f'--combine-delays: {Path(group.runs[0].bold_file).name} is the only run '
+                    f'that shares {Path(group.key).name}, so its own delay map is used.'
+                )
+                continue
+
+            groups.append(group)
+            combined.update(run.bold_file for run in group.runs)
+
+        if groups:
+            workflow.__postdesc__ = (workflow.__postdesc__ or '') + describe_delay_combination(
+                method,
+                space,
+                spec,
+            )
+
+    fits = {}
+    for run in runs:
+        is_combined = run.bold_file in combined
+        fit_single_run_wf = init_fit_single_run_wf(
+            run=run,
+            stage='initial' if is_combined else 'single',
         )
+        denoise_single_run_wf = init_denoise_single_run_wf(run=run, fixed_delays=is_combined)
+        fits[run.bold_file] = (fit_single_run_wf, denoise_single_run_wf)
 
-    for i_run, bold_file in enumerate(bold_files):
-        run = prepare_run(bold_file)
-        fit_single_run_wf = init_fit_single_run_wf(run=run)
-        denoise_single_run_wf = init_denoise_single_run_wf(run=run)
+        workflow.connect([
+            (fit_single_run_wf, denoise_single_run_wf, [
+                ('outputnode.bold_native', 'inputnode.bold'),
+                ('outputnode.bold_mask_native', 'inputnode.bold_mask'),
+            ]),
+        ])  # fmt:skip
+        if is_combined:
+            continue
 
+        # Denoise the BOLD data using the run-wise delay map
         workflow.connect([
             (fit_single_run_wf, denoise_single_run_wf, [
                 ('outputnode.rapidtide_root', 'inputnode.rapidtide_root'),
@@ -290,24 +326,55 @@ Functional data postprocessing
                 ('outputnode.valid_mask', 'inputnode.valid_mask'),
                 ('outputnode.runoptions', 'inputnode.runoptions'),
                 ('outputnode.timeseries', 'inputnode.timeseries'),
-                ('outputnode.bold_native', 'inputnode.bold'),
-                ('outputnode.bold_mask_native', 'inputnode.bold_mask'),
+                ('outputnode.delay_map', 'inputnode.delay_map'),
             ]),
         ])  # fmt:skip
 
-        if denoise_within_run:
-            # Denoise the BOLD data using the run-wise lag map
+    for i_group, group in enumerate(groups):
+        from fmripost_rapidtide.workflows.delays import init_combine_delays_wf
+
+        combine_wf = init_combine_delays_wf(
+            group=group,
+            space=space,
+            spec=spec,
+            method=method,
+            name=f'combine_delays_{i_group}_wf',
+        )
+        for i_run, run in enumerate(group.runs):
+            fit_single_run_wf, denoise_single_run_wf = fits[run.bold_file]
+            refit_wf = init_rapidtide_fit_wf(
+                bold_file=run.name_source,
+                metadata=run.metadata,
+                mem_gb=run.mem_gb,
+                stage='combined',
+            )
+            refit_wf.inputs.inputnode.boldref = run.run_inputs.boldrefs['run']
+            refit_wf.inputs.inputnode.confounds = run.run_inputs.confounds
+            refit_wf.inputs.inputnode.skip_vols = run.skip_vols
+            clean_datasinks(refit_wf, source_file=run.name_source)
+
+            # Denoise the BOLD data using the combined delay map
             workflow.connect([
-                (fit_single_run_wf, denoise_single_run_wf, [
+                (fit_single_run_wf, combine_wf, [
+                    ('outputnode.delay_map', f'inputnode.delay_map_{i_run}'),
+                    ('outputnode.valid_mask', f'inputnode.valid_mask_{i_run}'),
+                ]),
+                (fit_single_run_wf, refit_wf, [
+                    ('outputnode.bold_native', 'inputnode.bold'),
+                    ('outputnode.bold_mask_native', 'inputnode.bold_mask'),
+                    ('outputnode.dseg_native', 'inputnode.dseg'),
+                ]),
+                (combine_wf, refit_wf, [
+                    (f'outputnode.delay_map_{i_run}', 'inputnode.initial_delay'),
+                ]),
+                (refit_wf, denoise_single_run_wf, [
+                    ('outputnode.rapidtide_root', 'inputnode.rapidtide_root'),
+                    ('outputnode.lagtcgenerator', 'inputnode.lagtcgenerator'),
+                    ('outputnode.valid_mask', 'inputnode.valid_mask'),
+                    ('outputnode.runoptions', 'inputnode.runoptions'),
+                    ('outputnode.timeseries', 'inputnode.timeseries'),
                     ('outputnode.delay_map', 'inputnode.delay_map'),
                 ]),
-            ])  # fmt:skip
-        else:
-            # Denoise the BOLD data using the mean lag map
-            workflow.connect([
-                (fit_single_run_wf, merge_lag_maps, [('outputnode.delay_map', f'in{i_run + 1}')]),
-                (merge_lag_maps, average_lag_map, [('out', 'in_file')]),
-                (average_lag_map, denoise_single_run_wf, [('out_file', 'inputnode.delay_map')]),
             ])  # fmt:skip
 
     return clean_datasinks(workflow)
@@ -377,6 +444,7 @@ def prepare_run(bold_file: str) -> RunSetup:
 
     """
     from fmripost_rapidtide.utils.collect import collect_run, drop_echo, run_echoes
+    from fmripost_rapidtide.utils.delays import delay_references
     from fmripost_rapidtide.utils.misc import estimate_bold_mem_usage
     from fmripost_rapidtide.utils.planning import get_output_spaces, plan_run
     from fmripost_rapidtide.workflows.runs import fmriprep_dirs as find_fmriprep_dirs
@@ -393,12 +461,12 @@ def prepare_run(bold_file: str) -> RunSetup:
 
     fmriprep_dirs = tuple(find_fmriprep_dirs())
 
-    # The FC inflation confounds need the transforms to their space, whether or not it
-    # is an output space
+    # The FC inflation confounds, and the delay maps combined in a template, need the
+    # transforms to their space, whether or not it is an output space
     run_inputs = collect_run(
         bold_file,
         fmriprep_dirs=fmriprep_dirs,
-        references=[*output_spaces, FC_INFLATION_SPACE],
+        references=[*output_spaces, FC_INFLATION_SPACE, *delay_references()],
         filters=config.execution.bids_filters,
     )
     log_run_inputs(run_inputs)
@@ -538,13 +606,16 @@ def plan_outputs(run_inputs, output_spaces) -> tuple:
     return tuple(plans)
 
 
-def init_fit_single_run_wf(*, run: RunSetup):
+def init_fit_single_run_wf(*, run: RunSetup, stage: str = 'single'):
     """Set up a single-run workflow for fMRIPost-rapidtide.
 
     For a multi-echo run in raw+derivatives mode, ``run.bold_file`` is the raw first
     echo. It provides the raw metadata, while the run is processed as fMRIPrep's
     optimally combined series, and its outputs and workflows are named without the
     ``echo`` entity.
+
+    ``stage`` is passed to :func:`~.rapidtide.init_rapidtide_fit_wf`: ``initial`` when
+    the run's delay map is to be combined with those of other runs.
     """
     from nipype.interfaces import utility as niu
     from niworkflows.engine.workflows import LiterateWorkflow as Workflow
@@ -563,6 +634,7 @@ def init_fit_single_run_wf(*, run: RunSetup):
             fields=[
                 'bold_native',
                 'bold_mask_native',
+                'dseg_native',
                 'rapidtide_root',
                 'delay_map',
                 'lagtcgenerator',
@@ -603,6 +675,7 @@ def init_fit_single_run_wf(*, run: RunSetup):
             ('bold', 'bold_native'),
             ('bold_mask', 'bold_mask_native'),
         ]),
+        (dseg_to_boldref, outputnode, [('out_file', 'dseg_native')]),
     ])  # fmt:skip
 
     # Run rapidtide
@@ -610,6 +683,7 @@ def init_fit_single_run_wf(*, run: RunSetup):
         bold_file=run.name_source,
         metadata=run.metadata,
         mem_gb=run.mem_gb,
+        stage=stage,
     )
     rapidtide_wf.inputs.inputnode.boldref = run_inputs.boldrefs['run']
     rapidtide_wf.inputs.inputnode.confounds = run_inputs.confounds
@@ -634,7 +708,7 @@ def init_fit_single_run_wf(*, run: RunSetup):
     return clean_datasinks(workflow, source_file=run.name_source)
 
 
-def init_denoise_single_run_wf(*, run: RunSetup):
+def init_denoise_single_run_wf(*, run: RunSetup, fixed_delays: bool = False):
     """Denoise a single run using rapidtide.
 
     The BOLD series is denoised in the run's BOLD reference, where rapidtide's delay
@@ -644,6 +718,9 @@ def init_denoise_single_run_wf(*, run: RunSetup):
     ----------
     run
         The run's setup (see :func:`prepare_run`).
+    fixed_delays
+        Denoise with the delay map as it is, without retroregress's refinement of the
+        delays (for a delay map combined across runs, ``--combine-delays``).
 
     Inputs
     ------
@@ -700,6 +777,7 @@ def init_denoise_single_run_wf(*, run: RunSetup):
         RetroRegress(
             regressderivs=config.workflow.regressderivs or 0,
             nprocs=config.nipype.omp_nthreads,
+            norefinedelay=fixed_delays,
         ),
         name='denoise_bold',
         n_procs=config.nipype.omp_nthreads,

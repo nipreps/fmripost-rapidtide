@@ -100,6 +100,25 @@ do not blend into neighboring estimates.
 With ``--resample-slfo``, the delayed sLFO regressors (``desc-sLFO_bold``) are resampled to each
 output space too; they are always written in the BOLD reference space.
 
+With ``--combine-delays``, ``desc-delay_boldmap`` is the combined delay map each run was denoised
+with, in the run's BOLD reference, and the other outputs come from the fit with that map.
+Each run's own delay map is written as ``desc-rundelay_boldmap``, and the combined map is also
+written in the delay space (``--delay-space``), with the voxels that were combined::
+
+  sub-<label>/
+    [ses-<label>/]
+      func/
+        sub-<label>_[specifiers]_desc-rundelay_boldmap.nii.gz
+        sub-<label>[_ses-<label>]_space-<label>_desc-combineddelay_boldmap.nii.gz
+        sub-<label>[_ses-<label>]_space-<label>_desc-combineddelay_boldmap.json
+        sub-<label>[_ses-<label>]_space-<label>_desc-combineddelay_mask.nii.gz
+
+The combined map is named for the subject, and for the session when all combined runs belong to
+one. Its sidecar records the ``CombinationMethod``, the ``NumberOfRuns``, the ``MinimumValidRuns``,
+and the ``Sources``. With ``--combine-delays pca``, it also records the ``VarianceExplained`` by the
+component, and the ``RunWeights`` (scaled to a mean of 1): a run with a low weight agrees poorly
+with the others.
+
 ``recording-oversampled_desc-sLFO_timeseries`` holds the series rapidtide computes at its
 oversampled rate, a multiple of the BOLD sampling rate: the sLFO regressor used in each pass
 (``slfo_pass<n>``), and the amplitude of the sLFO over the scan (``slfo_amplitude``) with its linear
