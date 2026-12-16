@@ -9,10 +9,13 @@ from fmripost_rapidtide.utils.collect import RunInputs
 from fmripost_rapidtide.utils.delays import (
     combine_delay_maps,
     delay_group_key,
+    delay_map_agreement,
+    delay_map_spread,
     delay_transforms,
     fill_delay_map,
     parse_delay_space,
     plan_delay_groups,
+    run_labels,
 )
 
 
@@ -119,6 +122,59 @@ def test_combine_pca_zero_delays():
     assert mask.all()
     assert metadata['VarianceExplained'] == 0.0
     assert 'RunWeights' not in metadata
+
+
+def test_delay_map_agreement():
+    """Correlation ignores a shift between runs; the median difference shows it."""
+    rng = np.random.default_rng(0)
+    shared = rng.uniform(-2, 4, size=50)
+    delays = np.stack([shared, shared, shared + 1.5, rng.uniform(-2, 4, size=50)], axis=1)
+    weights = _weights(50, 4, missing=[(voxel, 3) for voxel in range(49)])
+    agreement = delay_map_agreement(delays, weights)
+
+    np.testing.assert_allclose(agreement['correlation'][:3, :3], 1.0)
+    np.testing.assert_allclose(agreement['difference'][0, 1], 0.0)
+    np.testing.assert_allclose(agreement['difference'][0, 2], 1.5)
+    np.testing.assert_array_equal(agreement['difference'], agreement['difference'].T)
+    assert agreement['voxels'][0, 1] == 50
+    # One voxel shared with the fourth run: too few to compare
+    assert agreement['voxels'][0, 3] == 1
+    assert np.isnan(agreement['correlation'][0, 3])
+    assert np.isnan(agreement['difference'][0, 3])
+
+
+def test_delay_map_agreement_constant():
+    """A constant map has no correlation, but a difference."""
+    delays = np.stack([np.arange(5.0), np.full(5, 2.0)], axis=1)
+    agreement = delay_map_agreement(delays, _weights(5, 2))
+    assert np.isnan(agreement['correlation'][0, 1])
+    np.testing.assert_allclose(agreement['difference'][0, 1], 1.0)
+
+
+def test_delay_map_spread():
+    delays = np.array(
+        [
+            [1.0, 3.0, 2.0],
+            [0.0, 4.0, 2.0],  # invalid in the first run
+            [5.0, 0.0, 0.0],  # valid in one run only
+            [0.0, 0.0, 0.0],  # valid in no run
+        ]
+    )
+    weights = _weights(4, 3, missing=[(1, 0), (2, 1), (2, 2), (3, 0), (3, 1), (3, 2)])
+    spread, coverage = delay_map_spread(delays, weights)
+    np.testing.assert_allclose(spread[:2], [1.0, np.sqrt(2.0)])
+    assert np.isnan(spread[2:]).all()
+    assert coverage.tolist() == [3, 2, 1, 0]
+
+
+def test_run_labels():
+    sources = [
+        '/data/sub-01/ses-1/func/sub-01_ses-1_task-a_run-1_bold.nii.gz',
+        '/data/sub-01/ses-2/func/sub-01_ses-2_task-a_run-1_bold.nii.gz',
+    ]
+    assert run_labels(sources) == ['ses-1', 'ses-2']
+    # Nothing differs: the full names
+    assert run_labels(sources[:1] * 2) == ['sub-01_ses-1_task-a_run-1'] * 2
 
 
 def test_combine_errors():

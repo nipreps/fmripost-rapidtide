@@ -81,6 +81,17 @@ than rapidtide's default of -30 to 30 s: rapidtide refuses ``--searchrange`` wit
 ``--nodelayfit``, so the second fit always uses its default range, which must hold every
 combined delay.
 
+The report shows how well the runs' delay maps agree, in the delay space:
+
+- the spatial correlation and the median absolute difference, in seconds, of the delays of
+  each pair of runs, in the voxels valid in both. The correlation shows whether the runs
+  share a pattern of delays; the difference also shows a run whose delays are shifted or
+  scaled relative to the others;
+- the standard deviation of the runs' delays in each voxel valid in at least two runs;
+- the number of runs valid in each voxel.
+
+Each run's own delay map, from the first fit, is shown in its section of the report.
+
 *fMRIPrep*'s CIFTI dense time series (``--cifti-output``) are not supported yet:
 rapidtide removes the sLFO voxel by voxel, with the delay map it estimates in the
 BOLD reference, and that map cannot be mapped to grayordinates with the transforms

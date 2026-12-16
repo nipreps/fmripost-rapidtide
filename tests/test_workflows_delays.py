@@ -94,6 +94,18 @@ def test_combine_delays_wf(tmp_path, method):
     assert metadata['NumberOfRuns'] == n_runs
     assert len(metadata['Sources']) == n_runs
 
+    # The reports on the runs' agreement, in the delay space
+    figures = tmp_path / 'out' / 'sub-01' / 'ses-1' / 'figures'
+    for desc in ('delaysimilarity', 'delayspread', 'delaycoverage'):
+        assert (figures / f'sub-01_ses-1_space-session_desc-{desc}_boldmap.svg').is_file()
+
+    similarity = figures / 'sub-01_ses-1_space-session_desc-delaysimilarity_boldmap.svg'
+    assert all(f'run-{i}' in similarity.read_text() for i in range(n_runs))
+    coverage = nb.load(nodes['spread'].result.outputs.out_coverage).get_fdata()
+    np.testing.assert_array_equal(coverage[0], 0)
+    np.testing.assert_array_equal(coverage[1], 1)
+    np.testing.assert_array_equal(coverage[2:], n_runs)
+
     # Fit in fewer than two runs: not combined
     assert not combined_mask[:2].any()
     assert combined_mask[2:].all()
@@ -275,3 +287,25 @@ def test_single_subject_wf_single_run_group():
     assert not _nodes(wf, 'rapidtide_combined')
     [denoise] = _nodes(wf, 'rapidtide_denoise_task_rest_', '.denoise_bold')
     assert not isdefined(denoise.inputs.norefinedelay) or not denoise.inputs.norefinedelay
+
+
+def test_delay_similarity_report(tmp_path):
+    """Many runs are plotted without values in the cells; each run needs a label."""
+    from fmripost_rapidtide.interfaces.delays import DelaySimilarityRPT
+
+    rng = np.random.default_rng(0)
+    n_runs = 13
+    delays = [
+        _save(rng.normal(size=(4, 4, 4)), tmp_path / f'delay{i}.nii.gz') for i in range(n_runs)
+    ]
+    weights = [_save(np.ones((4, 4, 4)), tmp_path / f'weight{i}.nii.gz') for i in range(n_runs)]
+    labels = [f'run-{i}' for i in range(n_runs)]
+
+    interface = DelaySimilarityRPT(delay_maps=delays, weights=weights, run_labels=labels)
+    result = interface.run(cwd=str(tmp_path))
+    assert result.outputs.out_report.endswith('.svg')
+    assert 'run-12' in (tmp_path / 'delay_similarity.svg').read_text()
+
+    interface = DelaySimilarityRPT(delay_maps=delays, weights=weights, run_labels=labels[:2])
+    with pytest.raises(ValueError, match='one run label'):
+        interface.run(cwd=str(tmp_path))

@@ -544,3 +544,104 @@ def fill_delay_map(
     combined_delays = _valid_delays(combined, weights)
     used = ~np.isnan(combined_delays)
     return np.where(used, combined_delays, run_delays), used
+
+
+def run_labels(name_sources: Sequence[str]) -> list[str]:
+    """Label each run by the entities that differ between the runs.
+
+    Examples
+    --------
+    >>> run_labels(['sub-01_task-a_run-1_bold.nii.gz', 'sub-01_task-a_run-2_bold.nii.gz'])
+    ['run-1', 'run-2']
+    >>> run_labels(['sub-01_task-a_run-1_bold.nii.gz', 'sub-01_task-b_bold.nii.gz'])
+    ['task-a_run-1', 'task-b']
+
+    """
+    runs = []
+    for name_source in name_sources:
+        name = Path(name_source).name
+        runs.append([part for part in name.split('_') if '-' in part])
+
+    shared = set.intersection(*(set(parts) for parts in runs))
+    labels = ['_'.join(part for part in parts if part not in shared) for parts in runs]
+    if len(set(labels)) < len(labels) or not all(labels):
+        return ['_'.join(parts) for parts in runs]
+
+    return labels
+
+
+def delay_map_agreement(delay_maps: np.ndarray, weights: np.ndarray) -> dict:
+    """Compare the delay maps of each pair of runs, in the voxels valid in both.
+
+    Parameters
+    ----------
+    delay_maps : (voxels, runs) array
+        Each run's delay map, multiplied by its valid mask before being resampled.
+    weights : (voxels, runs) array
+        Each run's valid mask, resampled as the delay map.
+
+    Returns
+    -------
+    dict
+        ``correlation``, the spatial correlation of each pair of maps; ``difference``,
+        the median absolute difference of their delays, in seconds; and ``voxels``, the
+        number of voxels valid in both. The matrices are (runs, runs), and NaN where
+        fewer than two voxels are valid in both runs (or a map is constant, for the
+        correlation).
+
+    """
+    delays = _valid_delays(delay_maps, weights)
+    n_runs = delays.shape[1]
+    agreement = {
+        'correlation': np.full((n_runs, n_runs), np.nan),
+        'difference': np.full((n_runs, n_runs), np.nan),
+        'voxels': np.zeros((n_runs, n_runs), dtype=int),
+    }
+    for i_run in range(n_runs):
+        for j_run in range(i_run, n_runs):
+            both = ~np.isnan(delays[:, i_run]) & ~np.isnan(delays[:, j_run])
+            pair = (i_run, j_run), (j_run, i_run)
+            for index in pair:
+                agreement['voxels'][index] = both.sum()
+
+            if both.sum() < 2:
+                continue
+
+            first, second = delays[both, i_run], delays[both, j_run]
+            difference = np.median(np.abs(first - second))
+            correlation = np.nan
+            if first.std() > 0 and second.std() > 0:
+                correlation = np.corrcoef(first, second)[0, 1]
+
+            for index in pair:
+                agreement['difference'][index] = difference
+                agreement['correlation'][index] = correlation
+
+    return agreement
+
+
+def delay_map_spread(delay_maps: np.ndarray, weights: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Return the spread of the runs' delays in each voxel, and how many runs are valid.
+
+    Parameters
+    ----------
+    delay_maps : (voxels, runs) array
+        Each run's delay map, multiplied by its valid mask before being resampled.
+    weights : (voxels, runs) array
+        Each run's valid mask, resampled as the delay map.
+
+    Returns
+    -------
+    spread : (voxels,) array
+        The standard deviation of the delays of the valid runs, in seconds; NaN where
+        fewer than two runs are valid.
+    coverage : (voxels,) array
+        The number of runs valid in each voxel.
+
+    """
+    delays = _valid_delays(delay_maps, weights)
+    coverage = (~np.isnan(delays)).sum(axis=1)
+    spread = np.full(coverage.shape, np.nan)
+    several = coverage >= 2
+    spread[several] = np.nanstd(delays[several], axis=1, ddof=1)
+    return spread, coverage

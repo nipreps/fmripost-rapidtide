@@ -16,6 +16,12 @@ def init_combine_delays_wf(*, group, space: str, spec: dict, method: str, name: 
     #. The combined map is resampled, with its mask, back to each run's BOLD reference.
        Voxels the combined map does not cover keep the run's own delay.
 
+    The report shows how similar the runs' delay maps are in the delay space: the
+    correlation and median absolute difference of each pair of runs
+    (``desc-delaysimilarity``), the standard deviation of the runs' delays in each
+    voxel (``desc-delayspread``), and the number of runs valid in each voxel
+    (``desc-delaycoverage``).
+
     Parameters
     ----------
     group : :class:`~fmripost_rapidtide.utils.delays.DelayGroup`
@@ -46,11 +52,18 @@ def init_combine_delays_wf(*, group, space: str, spec: dict, method: str, name: 
     from fmripost_rapidtide.interfaces.bids import DerivativesDataSink
     from fmripost_rapidtide.interfaces.delays import (
         CombineDelayMaps,
+        DelayMapSpread,
+        DelaySimilarityRPT,
         FillDelayMap,
         MaskDelayMap,
     )
     from fmripost_rapidtide.interfaces.nipost import NiPostResampleImage
-    from fmripost_rapidtide.utils.delays import delay_space_entities, group_name_source
+    from fmripost_rapidtide.interfaces.reportlets import StatisticalMapRPT
+    from fmripost_rapidtide.utils.delays import (
+        delay_space_entities,
+        group_name_source,
+        run_labels,
+    )
 
     n_runs = len(group.runs)
     workflow = Workflow(name=name)
@@ -193,8 +206,62 @@ def init_combine_delays_wf(*, group, space: str, spec: dict, method: str, name: 
         (sources, ds_combined, [('metadata', 'meta_dict')]),
         (combine, ds_combined_mask, [('out_mask', 'in_file')]),
     ])  # fmt:skip
-    for node in (ds_combined, ds_combined_mask):
-        node.interface.out_path_base = ''
+    # Reports: how similar the runs' delay maps are, in the delay space
+    similarity = pe.Node(
+        DelaySimilarityRPT(run_labels=run_labels([run.name_source for run in group.runs])),
+        name='similarity',
+    )
+    spread = pe.Node(DelayMapSpread(), name='spread')
+    spread_plot = pe.Node(
+        StatisticalMapRPT(cmap='viridis', nonnegative=True, vmax_percentile=99),
+        name='spread_plot',
+        mem_gb=0.1,
+    )
+    coverage_plot = pe.Node(
+        StatisticalMapRPT(cmap='viridis', nonnegative=True),
+        name='coverage_plot',
+        mem_gb=0.1,
+    )
+    workflow.connect([
+        (merge_delays, similarity, [('out', 'delay_maps')]),
+        (merge_weights, similarity, [('out', 'weights')]),
+        (merge_delays, spread, [('out', 'delay_maps')]),
+        (merge_weights, spread, [('out', 'weights')]),
+        (spread, spread_plot, [
+            ('out_spread', 'overlay'),
+            ('out_spread_mask', 'mask'),
+        ]),
+        (delay_ref, spread_plot, [(ref_output, 'underlay')]),
+        (spread, coverage_plot, [
+            ('out_coverage', 'overlay'),
+            ('out_coverage_mask', 'mask'),
+        ]),
+        (delay_ref, coverage_plot, [(ref_output, 'underlay')]),
+    ])  # fmt:skip
+
+    reports = (
+        ('delaysimilarity', similarity),
+        ('delayspread', spread_plot),
+        ('delaycoverage', coverage_plot),
+    )
+    for desc, report in reports:
+        ds_report = pe.Node(
+            DerivativesDataSink(
+                base_directory=str(config.execution.output_dir),
+                source_file=name_source,
+                datatype='figures',
+                desc=desc,
+                suffix='boldmap',
+                **delay_space_entities(space, spec),
+            ),
+            name=f'ds_report_{desc}',
+            run_without_submitting=True,
+        )
+        workflow.connect([(report, ds_report, [('out_report', 'in_file')])])
+
+    for node in workflow.list_node_names():
+        if node.split('.')[-1].startswith('ds_'):
+            workflow.get_node(node).interface.out_path_base = ''
 
     return workflow
 

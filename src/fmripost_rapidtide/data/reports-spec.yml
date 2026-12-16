@@ -10,6 +10,13 @@ sections:
   reportlets:
   - bids: {datatype: figures, desc: summary, suffix: bold}
   - bids: {datatype: figures, desc: validation, suffix: bold}
+  - bids: {datatype: figures, desc: rundelay, suffix: boldmap}
+    title: Delay of the run alone
+    caption: With --combine-delays, the delay, in seconds, that rapidtide estimated from this
+      run alone, overlaid on the BOLD reference, before the runs' delay maps were combined.
+      The delay maps below are from the fit with the combined delays.
+  - bids: {datatype: figures, desc: rundelayhist, suffix: boldmap}
+    caption: Distribution of the run's own delays across the fitted voxels.
   - bids: {datatype: figures, desc: regressor, suffix: bold}
     title: sLFO regressor
     caption: Left, rapidtide's probe regressor, the estimate of the systemic low-frequency
@@ -82,6 +89,27 @@ sections:
       (functional connectivity inflation; Korponay et al., 2024).
       After denoising, the mean should be lower and should rise less over the scan;
       the change from the first to the second half of the scan is printed in the corner.
+- name: Delay maps combined across runs
+  ordering: session,space
+  reportlets:
+  - bids: {datatype: figures, desc: delaysimilarity, suffix: boldmap}
+    title: Similarity of the runs' delay maps
+    caption: With --combine-delays, each run's delay map was resampled to the delay space
+      (--delay-space) before the maps were combined. Left, the spatial correlation of the delays
+      of each pair of runs, in the voxels valid in both; right, the median absolute difference
+      of their delays, in seconds. The correlation shows whether the runs share a spatial
+      pattern of delays; the difference also shows runs whose delays are shifted or scaled
+      relative to the others, which the correlation ignores.
+  - bids: {datatype: figures, desc: delayspread, suffix: boldmap}
+    title: Spread of the delays across runs
+    caption: The standard deviation, in seconds, of the runs' delays in each voxel valid in at
+      least two runs, in the delay space. The combined map is less certain where the runs
+      disagree.
+  - bids: {datatype: figures, desc: delaycoverage, suffix: boldmap}
+    title: Runs valid in each voxel
+    caption: The number of runs whose delays were valid in each voxel, in the delay space.
+      Voxels valid in fewer than half of the runs were not combined, and kept each run's own delay.
+
 - name: About
   nested: true
   reportlets:
