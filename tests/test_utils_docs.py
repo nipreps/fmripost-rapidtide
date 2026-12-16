@@ -52,3 +52,19 @@ def test_resample_slfo():
         assert resampled
         assert _slfo_nodes() == sorted(f'ds_slfo_{slug}' for slug in resampled)
         config.workflow.resample_slfo = False
+
+
+def test_mock_config_restores_config(monkeypatch, tmp_path):
+    """On exit, the config is as before: no setting points to a removed directory."""
+    from fmripost_rapidtide import config
+
+    monkeypatch.setattr(config.execution, 'output_dir', tmp_path)
+    monkeypatch.setattr(config.workflow, 'dummy_scans', 3)
+    with mock_config():
+        assert config.execution.output_dir != tmp_path
+        config.workflow.dummy_scans = 5
+        config.workflow.mock_config_extra = True
+
+    assert config.execution.output_dir == tmp_path
+    assert config.workflow.dummy_scans == 3
+    assert not hasattr(config.workflow, 'mock_config_extra')
