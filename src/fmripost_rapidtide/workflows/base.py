@@ -349,7 +349,7 @@ class RunSetup:
     name_source: str
     #: Metadata of ``bold_file``
     metadata: dict
-    #: Memory estimates of ``bold_file`` (see fMRIPrep's ``estimate_bold_mem_usage``)
+    #: Memory estimates of ``bold_file`` (see ``utils.misc.estimate_bold_mem_usage``)
     mem_gb: dict
     #: fMRIPrep derivatives datasets the run's inputs come from
     fmriprep_dirs: tuple
@@ -376,9 +376,8 @@ def prepare_run(bold_file: str) -> RunSetup:
         is missing.
 
     """
-    from fmriprep.utils.misc import estimate_bold_mem_usage
-
     from fmripost_rapidtide.utils.collect import collect_run, drop_echo, run_echoes
+    from fmripost_rapidtide.utils.misc import estimate_bold_mem_usage
     from fmripost_rapidtide.utils.planning import get_output_spaces, plan_run
     from fmripost_rapidtide.workflows.runs import fmriprep_dirs as find_fmriprep_dirs
     from fmripost_rapidtide.workflows.runs import log_run_inputs
