@@ -87,13 +87,13 @@ def check_latest():
 
 def is_flagged():
     """Check whether current version is flagged."""
-    # https://raw.githubusercontent.com/nipreps/fmripost_rapidtide/main/.versions.json
+    # https://raw.githubusercontent.com/nipreps/fmripost-rapidtide/main/.versions.json
     flagged = ()
     response = None
     with suppress(Exception):
         response = requests.get(
             url="""\
-https://raw.githubusercontent.com/nipreps/fmripost_rapidtide/main/.versions.json""",
+https://raw.githubusercontent.com/nipreps/fmripost-rapidtide/main/.versions.json""",
             timeout=1.0,
         )
 
