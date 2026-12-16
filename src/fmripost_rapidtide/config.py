@@ -650,8 +650,13 @@ class workflow(_Config):
     err_on_warn = False
     """Raise an error, instead of a warning, when the pipeline's checks of its inputs
     or outputs fail."""
-    average_over_runs = False
-    """Whether to average lag maps over runs or not. Disabled until it works."""
+    combine_delays = None
+    """Combine the delay maps of the runs (``mean`` or ``pca``), then fit rapidtide
+    again with the combined map, or ``None`` to use each run's own delay map."""
+    delay_space = None
+    """The space the delay maps are combined in (``--delay-space``), as a string
+    parsed by :func:`~fmripost_rapidtide.utils.delays.parse_delay_space`; ``None`` for
+    :data:`~fmripost_rapidtide.utils.delays.DEFAULT_DELAY_SPACE`."""
     resample_slfo = False
     """Also write the voxelwise lagged sLFO regressor in each output space."""
     force = []

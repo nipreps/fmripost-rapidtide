@@ -94,6 +94,17 @@ def _build_parser(**kwargs):
             raise parser.error(f'Path should point to a file (or symlink of file): <{path}>.')
         return path
 
+    def _delay_space(value, parser):
+        """Check a --delay-space value, and return it as given."""
+        from fmripost_rapidtide.utils.delays import parse_delay_space
+
+        try:
+            parse_delay_space(value)
+        except ValueError as err:
+            raise parser.error(str(err)) from None
+
+        return value.strip()
+
     def _min_one(value, parser):
         """Ensure an argument is not lower than 1."""
         value = int(value)
@@ -487,6 +498,41 @@ def _build_parser(**kwargs):
         help='Limit fit to a range of lags from LAGMIN to LAGMAX.',
         default=(DEFAULT_LAGMIN, DEFAULT_LAGMAX),
     )
+    combine = parser.add_argument_group('Combining delay maps across runs')
+    combine.add_argument(
+        '--combine-delays',
+        dest='combine_delays',
+        action='store',
+        choices=['mean', 'pca'],
+        default=None,
+        help=(
+            'Combine the delay maps of the runs, then fit rapidtide again on each run with '
+            'its delays fixed to the combined map, and denoise the run with it. '
+            "Each run's delay map is resampled to the space given by --delay-space, where "
+            "the maps are averaged ('mean') or fit with the first component of an "
+            "uncentered principal component analysis ('pca'). The combined map is "
+            "resampled back to each run's BOLD reference. Runs are combined when they "
+            'share the delay space: the session or subject BOLD reference, the '
+            'anatomical reference, or (for templates) the subject.'
+        ),
+    )
+    combine.add_argument(
+        '--delay-space',
+        dest='delay_space',
+        action='store',
+        type=partial(_delay_space, parser=parser),
+        default=None,
+        metavar='SPACE',
+        help=(
+            'The space the delay maps are combined in, with --combine-delays, written as '
+            'for --output-spaces (e.g., ``MNI152NLin6Asym:res-2``). Besides templates and '
+            '``T1w``/``anat``, ``session`` and ``subject`` name the BOLD references '
+            'fMRIPrep shares across runs with --bold-coreg-level session or subject. '
+            'Without a resolution, maps are combined at the resolution of the BOLD series. '
+            'The default is ``anat``.'
+        ),
+    )
+
     corr_fit.add_argument(
         '--sigmalimit',
         dest='sigmalimit',
@@ -1129,6 +1175,29 @@ def parse_args(args=None, namespace=None):
             f'Cannot force and ignore {names} at the same time. '
             'Remove them from either the `--force` or the `--ignore` option.'
         )
+
+    if config.workflow.delay_space and not config.workflow.combine_delays:
+        parser.error('--delay-space is only used with --combine-delays.')
+
+    if config.workflow.combine_delays and config.workflow.fixdelay is not None:
+        parser.error(
+            '--combine-delays cannot be used with --fixdelay, which fixes every delay '
+            'to the same value.'
+        )
+
+    if config.workflow.combine_delays and config.workflow.searchrange:
+        from rapidtide.workflows.rapidtide_parser import DEFAULT_LAGMAX, DEFAULT_LAGMIN
+
+        # rapidtide refuses --searchrange with --nodelayfit, so the fit with the combined
+        # delays always uses its default range, which must hold every combined delay
+        lagmin, lagmax = (float(lag) for lag in config.workflow.searchrange)
+        if lagmin < DEFAULT_LAGMIN or lagmax > DEFAULT_LAGMAX:
+            parser.error(
+                f'--combine-delays cannot be used with a --searchrange ({lagmin:g} to '
+                f"{lagmax:g} s) wider than rapidtide's default ({DEFAULT_LAGMIN:g} to "
+                f'{DEFAULT_LAGMAX:g} s): rapidtide fits the combined delays within its '
+                'default range.'
+            )
 
     if not config.execution.notrack:
         import importlib.util

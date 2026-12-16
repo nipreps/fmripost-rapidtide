@@ -36,3 +36,10 @@ Workflows
 
 .. automodule:: fmripost_rapidtide.workflows.base
 .. automodule:: fmripost_rapidtide.workflows.rapidtide
+.. automodule:: fmripost_rapidtide.workflows.delays
+   :members: init_combine_delays_wf
+
+Combining delay maps across runs
+--------------------------------
+
+.. automodule:: fmripost_rapidtide.utils.delays

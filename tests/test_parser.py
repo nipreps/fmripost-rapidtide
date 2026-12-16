@@ -344,3 +344,72 @@ def test_raw_derivatives_validation_no_t1w(tmp_path, restore_config, monkeypatch
 def test_resample_slfo(tmp_path):
     assert _parse(tmp_path).resample_slfo is False
     assert _parse(tmp_path, '--resample-slfo').resample_slfo is True
+
+
+@pytest.mark.parametrize(
+    ('args', 'method', 'space'),
+    [
+        ([], None, None),
+        (['--combine-delays', 'mean'], 'mean', None),
+        (['--combine-delays', 'pca', '--delay-space', 'session'], 'pca', 'session'),
+        (['--combine-delays', 'pca', '--delay-space', 'subject'], 'pca', 'subject'),
+        (['--combine-delays', 'mean', '--delay-space', 'T1w'], 'mean', 'T1w'),
+        (
+            ['--combine-delays', 'mean', '--delay-space', 'MNI152NLin6Asym:res-2'],
+            'mean',
+            'MNI152NLin6Asym:res-2',
+        ),
+    ],
+)
+def test_combine_delays(tmp_path, args, method, space):
+    opts = _parse(tmp_path, *args)
+    assert opts.combine_delays == method
+    assert opts.delay_space == space
+
+
+@pytest.mark.parametrize(
+    'args',
+    [
+        ['--combine-delays', 'median'],
+        # Each run has its own BOLD reference
+        ['--combine-delays', 'mean', '--delay-space', 'func'],
+        ['--combine-delays', 'mean', '--delay-space', 'boldref'],
+        # The shared BOLD references are sampled at the BOLD resolution
+        ['--combine-delays', 'mean', '--delay-space', 'session:res-2'],
+        ['--combine-delays', 'mean', '--delay-space', 'NotATemplate'],
+    ],
+)
+def test_combine_delays_invalid(tmp_path, args):
+    with pytest.raises(SystemExit):
+        _parse(tmp_path, *args)
+
+
+@pytest.mark.parametrize(
+    'args',
+    [
+        ['--delay-space', 'session'],
+        ['--combine-delays', 'mean', '--fixdelay', '2'],
+        # The fit with the combined delays searches rapidtide's default range (±30 s)
+        ['--combine-delays', 'mean', '--searchrange', '-40', '15'],
+        ['--combine-delays', 'pca', '--searchrange', '-5', '31'],
+    ],
+)
+def test_combine_delays_conflicts(tmp_path, restore_config, args):
+    """``--delay-space`` needs ``--combine-delays``, whose delays must fit the second pass."""
+    with pytest.raises(SystemExit):
+        _config_parse(tmp_path, *args)
+
+
+def test_combine_delays_searchrange(tmp_path, restore_config):
+    """A --searchrange within rapidtide's default range can be combined."""
+    config = restore_config
+    _config_parse(tmp_path, '--combine-delays', 'mean', '--searchrange', '-30', '30')
+    assert config.workflow.combine_delays == 'mean'
+    assert [float(lag) for lag in config.workflow.searchrange] == [-30.0, 30.0]
+
+
+def test_combine_delays_config(tmp_path, restore_config):
+    config = restore_config
+    _config_parse(tmp_path, '--combine-delays', 'pca', '--delay-space', 'subject')
+    assert config.workflow.combine_delays == 'pca'
+    assert config.workflow.delay_space == 'subject'

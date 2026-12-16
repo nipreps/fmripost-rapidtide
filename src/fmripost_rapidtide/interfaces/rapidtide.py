@@ -189,13 +189,26 @@ class _RapidtideInputSpec(CommandLineInputSpec):
         argstr='--initialdelay %f --nodelayfit',
         desc='Fix the delay of every voxel to this value, in seconds, instead of fitting it.',
         mandatory=False,
+        xor=['initialdelay_file', 'searchrange'],
     )
+    initialdelay_file = File(
+        exists=True,
+        argstr='--initialdelay %s --nodelayfit',
+        desc=(
+            'Fix the delay of each voxel to its value in this map, in seconds, instead of '
+            'fitting it. The map must be on the grid of the BOLD series.'
+        ),
+        mandatory=False,
+        xor=['fixdelay', 'searchrange'],
+    )
+    # rapidtide refuses --searchrange with --nodelayfit
     searchrange = traits.List(
         traits.Int,
         argstr='--searchrange %s',
         mandatory=False,
         minlen=2,
         maxlen=2,
+        xor=['fixdelay', 'initialdelay_file'],
     )
     sigmalimit = traits.Float(
         argstr='--sigmalimit %f',
@@ -549,6 +562,14 @@ class _RetroRegressInputSpec(CommandLineInputSpec):
         usedefault=True,
         argstr='--numskip %d',
         mandatory=False,
+    )
+    norefinedelay = traits.Bool(
+        argstr='--norefinedelay',
+        mandatory=False,
+        desc=(
+            "Denoise with the delay map as it is, without retroregress's per-run "
+            'refinement of the delays.'
+        ),
     )
 
 

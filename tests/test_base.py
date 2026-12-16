@@ -103,3 +103,44 @@ def test_prepare_run_options(monkeypatch):
             config.workflow.force = []
 
         assert calls['plan_run']['force_resample'] is True
+
+
+@pytest.mark.parametrize(
+    ('delay_space', 'expected'),
+    [
+        # Not an output space: its transforms are collected for the delay maps only
+        ('MNI152NLin2009cAsym:res-2', ('MNI152NLin2009cAsym', {'res': '2'})),
+        ('session', None),
+        ('T1w', None),
+    ],
+)
+def test_prepare_run_delay_space(monkeypatch, delay_space, expected):
+    """The transforms to a template delay space are collected with --combine-delays."""
+    from fmripost_rapidtide.utils import collect
+    from fmripost_rapidtide.utils.processing import FC_INFLATION_SPACE
+    from fmripost_rapidtide.workflows.base import collect_bold_files, prepare_run
+
+    calls = {}
+
+    def _record(*args, **kwargs):
+        calls['references'] = kwargs['references']
+        return original(*args, **kwargs)
+
+    original = collect.collect_run
+    monkeypatch.setattr(collect, 'collect_run', _record)
+
+    with mock_config():
+        bold_file = collect_bold_files('01')[0]
+        for combine in (None, 'mean'):
+            config.workflow.combine_delays = combine
+            config.workflow.delay_space = delay_space
+            try:
+                prepare_run(bold_file)
+            finally:
+                config.workflow.combine_delays = None
+                config.workflow.delay_space = None
+
+            templates = [space for space, _ in calls['references']]
+            assert FC_INFLATION_SPACE in calls['references']
+            assert (expected in calls['references']) == bool(combine and expected)
+            assert 'MNI152NLin2009cAsym' not in templates or bool(combine and expected)

@@ -34,6 +34,7 @@ def init_rapidtide_fit_wf(
     bold_file: str,
     metadata: dict,
     mem_gb: dict,
+    stage: str = 'single',
 ):
     """Build a workflow that runs `Rapidtide`_.
 
@@ -66,6 +67,12 @@ def init_rapidtide_fit_wf(
         BOLD series used as name source for derivatives
     metadata : :obj:`dict`
         BIDS metadata for BOLD file
+    stage : :obj:`str`
+        ``single``: fit rapidtide once, and write its outputs.
+        ``initial``: the first fit when the delay maps of the runs are combined
+        (``--combine-delays``); only the run's delay map is written (``desc-rundelay``).
+        ``combined``: fit rapidtide with its delays fixed to the combined delay map
+        (input ``initial_delay``), and write its outputs.
 
     Inputs
     ------
@@ -80,6 +87,8 @@ def init_rapidtide_fit_wf(
         "trans_x", "trans_y", "trans_z", "rot_x", "rot_y", "rot_z".
     skip_vols
         number of non steady state volumes
+    initial_delay
+        Delay map to fix the delays to (``stage='combined'``)
 
     Outputs
     -------
@@ -97,8 +106,13 @@ def init_rapidtide_fit_wf(
     from fmripost_rapidtide.interfaces.reportlets import RegressorPlotRPT
     from fmripost_rapidtide.workflows.outputs import init_rapidtide_map_reporting_wf
 
-    workflow = Workflow(name=_get_wf_name(bold_file, 'rapidtide'))
-    workflow.__postdesc__ = _describe_rapidtide()
+    if stage not in ('single', 'initial', 'combined'):
+        raise ValueError(f'Unknown stage of the rapidtide fit: {stage}')
+
+    initial = stage == 'initial'
+    prefix = {'single': 'rapidtide', 'initial': 'rapidtide', 'combined': 'rapidtide_combined'}
+    workflow = Workflow(name=_get_wf_name(bold_file, prefix[stage]))
+    workflow.__postdesc__ = '' if stage == 'combined' else _describe_rapidtide()
 
     inputnode = pe.Node(
         niu.IdentityInterface(
@@ -109,6 +123,7 @@ def init_rapidtide_fit_wf(
                 'dseg',
                 'confounds',
                 'skip_vols',
+                'initial_delay',
             ],
         ),
         name='inputnode',
@@ -138,6 +153,14 @@ def init_rapidtide_fit_wf(
     )
     workflow.connect([(inputnode, split_tissues, [('dseg', 'dseg')])])
 
+    # The delays are fit within --searchrange, or fixed (rapidtide refuses both)
+    if stage == 'combined':
+        delays = {}
+    elif config.workflow.fixdelay is not None:
+        delays = {'fixdelay': config.workflow.fixdelay}
+    else:
+        delays = {'searchrange': [int(float(i)) for i in config.workflow.searchrange]}
+
     # Run Rapidtide
     # XXX: simcalcrange is converted to list of strings
     rapidtide = pe.Node(
@@ -156,7 +179,6 @@ def init_rapidtide_fit_wf(
             filterband=config.workflow.filterband,
             filterfreqs=config.workflow.filterfreqs or Undefined,
             filterstopfreqs=config.workflow.filterstopfreqs or Undefined,
-            fixdelay=config.workflow.fixdelay or Undefined,
             regressderivs=config.workflow.regressderivs,
             glmsourcefile=config.workflow.glmsourcefile or Undefined,
             globalpcacomponents=config.workflow.globalpcacomponents,
@@ -169,18 +191,21 @@ def init_rapidtide_fit_wf(
             numskip=config.workflow.numskip,
             outputlevel=config.workflow.outputlevel,
             pcacomponents=config.workflow.pcacomponents,
-            searchrange=[int(float(i)) for i in config.workflow.searchrange],
             sigmalimit=config.workflow.sigmalimit,
             sigmathresh=config.workflow.sigmathresh,
             simcalcrange=[int(float(i)) for i in config.workflow.simcalcrange],
             spatialfilt=config.workflow.spatialfilt,
             territorymap=config.workflow.territorymap or Undefined,
             timerange=[int(float(i)) for i in config.workflow.timerange],
+            **delays,
         ),
         name='rapidtide',
         mem_gb=mem_gb['filesize'] * 6,
         n_procs=config.nipype.omp_nthreads,
     )
+    if stage == 'combined':
+        workflow.connect([(inputnode, rapidtide, [('initial_delay', 'initialdelay_file')])])
+
     workflow.connect([
         (inputnode, rapidtide, [
             ('bold', 'in_file'),
@@ -212,10 +237,11 @@ def init_rapidtide_fit_wf(
         (combine_prefix, outputnode, [('out', 'rapidtide_root')]),
     ])  # fmt:skip
 
+    # With --combine-delays, desc-delay is the combined map the run was denoised with
     ds_delay_map = pe.Node(
         DerivativesDataSink(
             compress=True,
-            desc='delay',
+            desc='rundelay' if initial else 'delay',
             suffix='boldmap',
         ),
         name='ds_delay_map',
@@ -228,6 +254,24 @@ def init_rapidtide_fit_wf(
         ]),
         (ds_delay_map, outputnode, [('out_file', 'delay_map')]),
     ])  # fmt:skip
+
+    if initial:
+        # The rest is written by the fit with the combined delay map
+        report_wf = init_rapidtide_map_reporting_wf(
+            title='Run-wise Delay Map',
+            metric='rundelay',
+            cmap='viridis',
+            xlabel='Delay (s)',
+            name='maxtimemap_report_wf',
+        )
+        workflow.connect([
+            (inputnode, report_wf, [('boldref', 'inputnode.boldref')]),
+            (rapidtide, report_wf, [
+                ('maxtimemap', 'inputnode.in_file'),
+                ('maskfile', 'inputnode.mask'),
+            ]),
+        ])  # fmt:skip
+        return workflow
 
     # rapidtide's per-volume time series, which go in the confounds file
     # (with their sidecars, which hold the column names and sampling)

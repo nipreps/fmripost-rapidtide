@@ -1,0 +1,277 @@
+"""Tests for combining delay maps across runs (``--combine-delays``)."""
+
+import dataclasses
+import json
+
+import nibabel as nb
+import numpy as np
+import pytest
+
+from fmripost_rapidtide import config
+from fmripost_rapidtide.utils.delays import DelayGroup, DelayTransforms
+from fmripost_rapidtide.utils.docs import mock_config
+from fmripost_rapidtide.workflows.resampling import TargetGrid
+
+
+@dataclasses.dataclass(frozen=True)
+class _Run:
+    bold_file: str
+    name_source: str
+    mem_gb: dict
+
+
+def _save(data, path, dtype='float32'):
+    img = nb.Nifti1Image(np.asarray(data, dtype=dtype), np.diag([2.0, 2.0, 2.0, 1.0]))
+    img.to_filename(path)
+    return str(path)
+
+
+@pytest.mark.parametrize('method', ['mean', 'pca'])
+def test_combine_delays_wf(tmp_path, method):
+    """The combined map is written in the delay space, and fills each run's delay map."""
+    from fmripost_rapidtide.workflows.delays import init_combine_delays_wf
+
+    rng = np.random.default_rng(0)
+    shape = (6, 6, 6)
+    shared = rng.uniform(-2, 4, size=shape)
+    n_runs = 3
+    delays, masks = [], []
+    for i_run in range(n_runs):
+        delay = shared + rng.normal(scale=0.1, size=shape)
+        mask = np.ones(shape, dtype='uint8')
+        # A slab fit in no run, and voxels fit in one run only
+        mask[0] = 0
+        if i_run > 0:
+            mask[1] = 0
+
+        # rapidtide's values outside its fit mask must not leak into the combination
+        delay[mask == 0] = 100.0
+        delays.append(_save(delay, tmp_path / f'delay{i_run}.nii.gz'))
+        masks.append(_save(mask, tmp_path / f'mask{i_run}.nii.gz', dtype='uint8'))
+
+    reference = _save(np.zeros(shape), tmp_path / 'reference.nii.gz')
+    identity = DelayTransforms(to_space=(), from_space=(), from_space_inverse=(False,))
+    runs = tuple(
+        _Run(
+            bold_file=f'/data/sub-01/ses-1/func/sub-01_ses-1_task-rest_run-{i}_bold.nii.gz',
+            name_source=f'/data/sub-01/ses-1/func/sub-01_ses-1_task-rest_run-{i}_bold.nii.gz',
+            mem_gb={'filesize': 0.1},
+        )
+        for i in range(n_runs)
+    )
+    group = DelayGroup(
+        key=reference,
+        runs=runs,
+        transforms=(identity,) * n_runs,
+        grid=TargetGrid(fixed_image=reference),
+        moving_image=reference,
+    )
+
+    with mock_config():
+        config.execution.output_dir = tmp_path / 'out'
+        wf = init_combine_delays_wf(
+            group=group,
+            space='session',
+            spec={},
+            method=method,
+            name='combine_delays_wf',
+        )
+        wf.base_dir = str(tmp_path / 'work')
+        for i_run in range(n_runs):
+            setattr(wf.inputs.inputnode, f'delay_map_{i_run}', delays[i_run])
+            setattr(wf.inputs.inputnode, f'valid_mask_{i_run}', masks[i_run])
+
+        result = wf.run()
+
+    nodes = {node.name: node for node in result.nodes()}
+    out_dir = tmp_path / 'out' / 'sub-01' / 'ses-1' / 'func'
+    combined_file = out_dir / 'sub-01_ses-1_space-session_desc-combineddelay_boldmap.nii.gz'
+    combined = nb.load(combined_file).get_fdata()
+    mask_file = out_dir / 'sub-01_ses-1_space-session_desc-combineddelay_mask.nii.gz'
+    combined_mask = nb.load(mask_file).get_fdata()
+    metadata = json.loads(combined_file.with_name(combined_file.name[:-7] + '.json').read_text())
+    assert metadata['CombinationMethod'] == method
+    assert metadata['NumberOfRuns'] == n_runs
+    assert len(metadata['Sources']) == n_runs
+
+    # Fit in fewer than two runs: not combined
+    assert not combined_mask[:2].any()
+    assert combined_mask[2:].all()
+    np.testing.assert_allclose(combined[2:], shared[2:], atol=0.15)
+
+    for i_run in range(n_runs):
+        final = nb.load(nodes[f'fill_delays_{i_run}'].result.outputs.out_file)
+        run_delay = nb.load(delays[i_run])
+        # On the grid of the run's delay map, which rapidtide checks
+        assert final.shape == run_delay.shape
+        np.testing.assert_allclose(final.affine, run_delay.affine)
+        final = final.get_fdata()
+        np.testing.assert_allclose(final[2:], combined[2:], atol=1e-4)
+        # The run's own delays where the combined map is undefined
+        np.testing.assert_allclose(final[:2], run_delay.get_fdata()[:2])
+
+
+def _fit_config(tmp_path):
+    config.execution.output_dir = tmp_path / 'out'
+    config.execution.work_dir = tmp_path / 'work'
+    config.workflow.err_on_warn = False
+    config.workflow.ampthresh = -1.0
+    config.workflow.autorespdelete = False
+    config.workflow.autosync = False
+    config.workflow.bipolar = False
+    config.workflow.noconfoundderiv = False
+    config.workflow.confoundpowers = 1
+    config.workflow.corrweighting = 'regressor'
+    config.workflow.detrendorder = 1
+    config.workflow.filterband = 'lfo'
+    config.workflow.regressderivs = 1
+    config.workflow.globalpcacomponents = 0.8
+    config.workflow.globalsignalmethod = 'sum'
+    config.workflow.lagmaxthresh = 5.0
+    config.workflow.lagminthresh = 0.5
+    config.workflow.maxpasses = 1
+    config.workflow.numnull = 100
+    config.workflow.numskip = 0
+    config.workflow.outputlevel = 'min'
+    config.workflow.pcacomponents = 0.8
+    config.workflow.sigmalimit = 1000.0
+    config.workflow.searchrange = [-30, 30]
+    config.workflow.sigmathresh = 100.0
+    config.workflow.simcalcrange = [-1, -1]
+    config.workflow.spatialfilt = 4.0
+    config.workflow.timerange = [-1, -1]
+    config.nipype.omp_nthreads = 1
+
+
+@pytest.mark.parametrize(
+    ('stage', 'fixdelay', 'delays', 'delay_desc', 'writes_strength'),
+    [
+        ('single', None, {'searchrange': [-30, 30]}, 'delay', True),
+        ('single', 0.0, {'fixdelay': 0.0}, 'delay', True),
+        ('initial', None, {'searchrange': [-30, 30]}, 'rundelay', False),
+        ('combined', None, {}, 'delay', True),
+    ],
+)
+def test_rapidtide_fit_stages(tmp_path, stage, fixdelay, delays, delay_desc, writes_strength):
+    from nipype.interfaces.base import isdefined
+
+    from fmripost_rapidtide.workflows.rapidtide import init_rapidtide_fit_wf
+
+    with mock_config():
+        _fit_config(tmp_path)
+        config.workflow.fixdelay = fixdelay
+        try:
+            wf = init_rapidtide_fit_wf(
+                bold_file='sub-01_task-rest_bold.nii.gz',
+                metadata={'RepetitionTime': 2.0},
+                mem_gb={'filesize': 1, 'resampled': 1, 'largemem': 2},
+                stage=stage,
+            )
+        finally:
+            config.workflow.fixdelay = None
+
+    rapidtide = wf.get_node('rapidtide').inputs
+    for name in ('searchrange', 'fixdelay'):
+        if name in delays:
+            assert getattr(rapidtide, name) == delays[name]
+        else:
+            assert not isdefined(getattr(rapidtide, name))
+
+    assert wf.get_node('ds_delay_map').inputs.desc == delay_desc
+    assert (wf.get_node('ds_strength_map') is not None) == writes_strength
+
+    # The combined map reaches rapidtide only in the combined stage
+    connected = {
+        (source.name, dest.name)
+        for source, dest, data in wf._graph.edges(data=True)
+        if ('initial_delay', 'initialdelay_file') in data['connect']
+    }
+    assert connected == ({('inputnode', 'rapidtide')} if stage == 'combined' else set())
+
+
+def test_rapidtide_fit_unknown_stage(tmp_path):
+    from fmripost_rapidtide.workflows.rapidtide import init_rapidtide_fit_wf
+
+    with mock_config():
+        _fit_config(tmp_path)
+        with pytest.raises(ValueError, match='Unknown stage'):
+            init_rapidtide_fit_wf(
+                bold_file='sub-01_task-rest_bold.nii.gz',
+                metadata={'RepetitionTime': 2.0},
+                mem_gb={'filesize': 1},
+                stage='other',
+            )
+
+
+def _add_run(bids_dir):
+    """Copy the skeleton's run as a second run, which shares its anatomical reference."""
+    import shutil
+
+    func_dir = bids_dir / 'sub-01' / 'func'
+    for path in sorted(func_dir.glob('sub-01_task-rest_*')):
+        target = path.name.replace('sub-01_task-rest_', 'sub-01_task-rest_run-2_')
+        shutil.copy(path, func_dir / target)
+        path.rename(func_dir / path.name.replace('sub-01_task-rest_', 'sub-01_task-rest_run-1_'))
+
+    config.execution.bids_database_dir = None
+    config.execution._layout = None
+    config.execution.init()
+
+
+def _nodes(wf, *parts):
+    """Return the nodes whose full names contain every part, in order of their names."""
+    return [
+        wf.get_node(name)
+        for name in sorted(wf.list_node_names())
+        if all(part in name for part in parts)
+    ]
+
+
+def test_single_subject_wf_combines_delays():
+    """Both runs are fit twice and denoised with the combined delays."""
+    from fmripost_rapidtide.workflows.base import init_single_subject_wf
+
+    with mock_config():
+        _add_run(config.execution.bids_dir)
+        config.workflow.combine_delays = 'mean'
+        config.workflow.delay_space = 'T1w'
+        try:
+            wf = init_single_subject_wf('01')
+        finally:
+            config.workflow.combine_delays = None
+            config.workflow.delay_space = None
+
+    assert 'combine_delays_0_wf.combine' in wf.list_node_names()
+    for run in ('run_1', 'run_2'):
+        fit = f'single_run_task_rest_{run}_'
+        refit = f'rapidtide_combined_task_rest_{run}_'
+        [initial_delay] = _nodes(wf, fit, '.ds_delay_map')
+        assert initial_delay.inputs.desc == 'rundelay'
+        assert not _nodes(wf, fit, '.ds_strength_map')
+        [final_delay] = _nodes(wf, refit, '.ds_delay_map')
+        assert final_delay.inputs.desc == 'delay'
+        assert len(_nodes(wf, refit, '.ds_strength_map')) == 1
+        [denoise] = _nodes(wf, f'rapidtide_denoise_task_rest_{run}_', '.denoise_bold')
+        assert denoise.inputs.norefinedelay is True
+
+    assert 'combined' in wf.__postdesc__
+
+
+def test_single_subject_wf_single_run_group():
+    """A run with no other run to combine with keeps its own delay map."""
+    from nipype.interfaces.base import isdefined
+
+    from fmripost_rapidtide.workflows.base import init_single_subject_wf
+
+    with mock_config():
+        config.workflow.combine_delays = 'pca'
+        config.workflow.err_on_warn = False
+        try:
+            wf = init_single_subject_wf('01')
+        finally:
+            config.workflow.combine_delays = None
+
+    assert not _nodes(wf, 'combine_delays')
+    assert not _nodes(wf, 'rapidtide_combined')
+    [denoise] = _nodes(wf, 'rapidtide_denoise_task_rest_', '.denoise_bold')
+    assert not isdefined(denoise.inputs.norefinedelay) or not denoise.inputs.norefinedelay
