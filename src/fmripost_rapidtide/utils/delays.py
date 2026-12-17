@@ -52,9 +52,8 @@ def parse_delay_space(value: str) -> tuple[str, dict]:
     ('MNI152NLin6Asym', {'res': '2'})
 
     """
+    from fmripost.utils.planning import FUNC_SPACES
     from niworkflows.utils.spaces import Reference
-
-    from fmripost_rapidtide.utils.planning import FUNC_SPACES
 
     value = value.strip()
     name, _, specs = value.partition(':')
@@ -103,7 +102,7 @@ def delay_space_kind(space: str, spec: dict | None = None) -> str:
     'template'
 
     """
-    from fmripost_rapidtide.utils.planning import space_kind
+    from fmripost.utils.planning import space_kind
 
     if space in SHARED_BOLD_REFERENCES:
         return space
@@ -143,7 +142,7 @@ def delay_space_entities(space: str, spec: dict | None = None) -> dict:
     {'space': 'MNI152NLin6Asym', 'res': '2'}
 
     """
-    from fmripost_rapidtide.utils.planning import output_entities
+    from fmripost.utils.planning import output_entities
 
     if space in SHARED_BOLD_REFERENCES:
         return {'space': space}
@@ -214,7 +213,7 @@ def delay_transforms(run_inputs, space: str, spec: dict | None = None) -> DelayT
         session BOLD reference when it coregistered the run on its own.
 
     """
-    from fmripost_rapidtide.utils.collect import template_key
+    from fmripost.utils.collect import template_key
 
     name = Path(run_inputs.bold_file).name
     chain = tuple(run_inputs.coreg_chain or ())
@@ -298,8 +297,8 @@ def delay_grid(run_inputs, space: str, spec: dict | None = None):
     resolution of the BOLD series (as fMRIPrep's ``T1w`` outputs), and templates as
     for ``--output-spaces``.
     """
-    from fmripost_rapidtide.utils.planning import SpacePlan
-    from fmripost_rapidtide.workflows.resampling import TargetGrid, get_target_grid
+    from fmripost.utils.planning import SpacePlan
+    from fmripost.workflows.resampling import TargetGrid, get_target_grid
 
     kind = delay_space_kind(space, spec)
     if kind in SHARED_BOLD_REFERENCES:

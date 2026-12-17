@@ -6,11 +6,11 @@ import json
 import nibabel as nb
 import numpy as np
 import pytest
+from fmripost.workflows.resampling import TargetGrid
 
 from fmripost_rapidtide import config
 from fmripost_rapidtide.utils.delays import DelayGroup, DelayTransforms
 from fmripost_rapidtide.utils.docs import mock_config
-from fmripost_rapidtide.workflows.resampling import TargetGrid
 
 
 @dataclasses.dataclass(frozen=True)

@@ -4,8 +4,8 @@ import dataclasses
 
 import numpy as np
 import pytest
+from fmripost.utils.collect import RunInputs
 
-from fmripost_rapidtide.utils.collect import RunInputs
 from fmripost_rapidtide.utils.delays import (
     combine_delay_maps,
     delay_group_key,

@@ -134,7 +134,7 @@ def init_single_subject_wf(subject_id: str):
                 each run's BOLD reference space (fMRIPrep's ``func`` output space).
     3.  Loop over runs.
     4.  Collect each run's fMRIPrep derivatives with nipost
-        (see :func:`~fmripost_rapidtide.utils.collect.collect_run`).
+        (see :func:`~fmripost.utils.collect.collect_run`).
         -   Transforms to the output spaces
         -   Confounds file
         -   Rapidtide uses its own tissue masks, made from fMRIPrep's segmentation.
@@ -151,13 +151,13 @@ def init_single_subject_wf(subject_id: str):
     10. Create reportlets.
 
     """
+    from fmripost.utils.collect import drop_echo
     from niworkflows.engine.workflows import LiterateWorkflow as Workflow
     from niworkflows.interfaces.bids import BIDSInfo
     from niworkflows.interfaces.nilearn import NILEARN_VERSION
 
     from fmripost_rapidtide.interfaces.bids import DerivativesDataSink
     from fmripost_rapidtide.interfaces.reportlets import AboutSummary, SubjectSummary
-    from fmripost_rapidtide.utils.collect import drop_echo
     from fmripost_rapidtide.workflows.rapidtide import init_rapidtide_fit_wf
 
     check_cifti_output()
@@ -443,10 +443,12 @@ def prepare_run(bold_file: str) -> RunSetup:
         is missing.
 
     """
-    from fmripost_rapidtide.utils.collect import collect_run, drop_echo, run_echoes
+    from fmripost.utils.collect import collect_run, drop_echo, run_echoes
+    from fmripost.utils.misc import estimate_bold_mem_usage
+    from fmripost.utils.planning import get_output_spaces, plan_run
+
     from fmripost_rapidtide.utils.delays import delay_references
-    from fmripost_rapidtide.utils.misc import estimate_bold_mem_usage
-    from fmripost_rapidtide.utils.planning import get_output_spaces, plan_run
+    from fmripost_rapidtide.utils.processing import PROCESSING_SPACE, REQUIRED_REFERENCES
     from fmripost_rapidtide.workflows.runs import fmriprep_dirs as find_fmriprep_dirs
     from fmripost_rapidtide.workflows.runs import log_run_inputs
 
@@ -466,6 +468,8 @@ def prepare_run(bold_file: str) -> RunSetup:
     run_inputs = collect_run(
         bold_file,
         fmriprep_dirs=fmriprep_dirs,
+        processing_space=PROCESSING_SPACE,
+        required_references=REQUIRED_REFERENCES,
         references=[*output_spaces, FC_INFLATION_SPACE, *delay_references()],
         filters=config.execution.bids_filters,
     )
@@ -488,6 +492,8 @@ def prepare_run(bold_file: str) -> RunSetup:
     plan = plan_run(
         run_inputs,
         [],
+        processing_space=PROCESSING_SPACE,
+        required_references=REQUIRED_REFERENCES,
         has_raw_bold=bool(config.execution.derivatives),
         multi_echo=multi_echo,
         force_resample='resample' in (config.workflow.force or ()),
@@ -520,7 +526,7 @@ def missing_for_rapidtide(run_inputs) -> list[str]:
     rapidtide's tissue masks. The FC inflation confounds are computed in
     MNI152NLin6Asym, 2 mm.
     """
-    from fmripost_rapidtide.utils.collect import template_key
+    from fmripost.utils.collect import template_key
 
     required = [
         ('anatomical segmentation', run_inputs.anat.get('dseg')),
@@ -548,8 +554,8 @@ def plan_outputs(run_inputs, output_spaces) -> tuple:
         such space and what it misses.
 
     """
-    from fmripost_rapidtide.utils.collect import template_key
-    from fmripost_rapidtide.utils.planning import SpacePlan, is_native_resolution, space_kind
+    from fmripost.utils.collect import template_key
+    from fmripost.utils.planning import SpacePlan, is_native_resolution, space_kind
 
     plans = []
     failures = []
@@ -617,10 +623,10 @@ def init_fit_single_run_wf(*, run: RunSetup, stage: str = 'single'):
     ``stage`` is passed to :func:`~.rapidtide.init_rapidtide_fit_wf`: ``initial`` when
     the run's delay map is to be combined with those of other runs.
     """
+    from fmripost.interfaces.nipost import NiPostResampleImage
     from nipype.interfaces import utility as niu
     from niworkflows.engine.workflows import LiterateWorkflow as Workflow
 
-    from fmripost_rapidtide.interfaces.nipost import NiPostResampleImage
     from fmripost_rapidtide.workflows.rapidtide import init_rapidtide_fit_wf
     from fmripost_rapidtide.workflows.runs import init_space_buffers
 
@@ -732,14 +738,15 @@ def init_denoise_single_run_wf(*, run: RunSetup, fixed_delays: bool = False):
     valid_mask
     runoptions
     """
+    from fmripost.utils.collect import template_key
+    from fmripost.utils.planning import SpacePlan, space_kind
+    from fmripost.workflows.resampling import get_target_grid
     from nipype.interfaces import utility as niu
     from niworkflows.engine.workflows import LiterateWorkflow as Workflow
 
     from fmripost_rapidtide.interfaces.bids import DerivativesDataSink
     from fmripost_rapidtide.interfaces.confounds import RapidtideConfounds
     from fmripost_rapidtide.interfaces.rapidtide import RetroRegress
-    from fmripost_rapidtide.utils.collect import template_key
-    from fmripost_rapidtide.utils.planning import SpacePlan, space_kind
     from fmripost_rapidtide.utils.utils import load_json
     from fmripost_rapidtide.workflows.confounds import (
         init_carpetplot_wf,
@@ -747,7 +754,6 @@ def init_denoise_single_run_wf(*, run: RunSetup, fixed_delays: bool = False):
     )
     from fmripost_rapidtide.workflows.outputs import init_rapidtide_map_reporting_wf
     from fmripost_rapidtide.workflows.rapidtide import _passband, init_rapidtide_confounds_wf
-    from fmripost_rapidtide.workflows.resampling import get_target_grid
 
     run_inputs = run.run_inputs
     mem_gb = run.mem_gb
@@ -1063,14 +1069,14 @@ def init_warp_boldref_series_wf(
 
     """
     import nibabel as nb
-    from nipype.interfaces import utility as niu
-    from niworkflows.engine.workflows import LiterateWorkflow as Workflow
-
-    from fmripost_rapidtide.interfaces.nipost import (
+    from fmripost.interfaces.nipost import (
         NiPostResample,
         NiPostResampleImage,
         estimate_resample_mem_gb,
     )
+    from nipype.interfaces import utility as niu
+    from niworkflows.engine.workflows import LiterateWorkflow as Workflow
+
     from fmripost_rapidtide.workflows.runs import target_shape
 
     workflow = Workflow(name=name)

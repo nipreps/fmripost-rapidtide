@@ -46,6 +46,7 @@ def init_combine_delays_wf(*, group, space: str, spec: dict, method: str, name: 
         Combined delay map, in the BOLD reference of the ``i``-th run.
 
     """
+    from fmripost.interfaces.nipost import NiPostResampleImage
     from niworkflows.engine.workflows import LiterateWorkflow as Workflow
     from niworkflows.interfaces.nibabel import GenerateSamplingReference
 
@@ -57,7 +58,6 @@ def init_combine_delays_wf(*, group, space: str, spec: dict, method: str, name: 
         FillDelayMap,
         MaskDelayMap,
     )
-    from fmripost_rapidtide.interfaces.nipost import NiPostResampleImage
     from fmripost_rapidtide.interfaces.reportlets import StatisticalMapRPT
     from fmripost_rapidtide.utils.delays import (
         delay_space_entities,

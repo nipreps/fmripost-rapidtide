@@ -1,9 +1,9 @@
 """What fMRIPost-rapidtide processes.
 
-The modules shared by the fMRIPost pipelines (:mod:`~fmripost_rapidtide.utils.collect`,
-:mod:`~fmripost_rapidtide.utils.planning`, :mod:`~fmripost_rapidtide.utils.fmriprep_records`,
-:mod:`~fmripost_rapidtide.interfaces.nipost` and :mod:`~fmripost_rapidtide.workflows.resampling`)
-are the same in every pipeline. What differs between pipelines is set here.
+The code shared by the fMRIPost pipelines is in the :mod:`fmripost` package, which
+takes what differs between pipelines as arguments. Those values are set here, and
+passed to it by :mod:`fmripost_rapidtide.workflows.runs` and
+:mod:`fmripost_rapidtide.workflows.base`.
 """
 
 #: The output reference the pipeline's processing runs in, as a ``(space, spec)`` pair.

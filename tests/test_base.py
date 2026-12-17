@@ -69,7 +69,8 @@ def test_cifti_output_not_supported():
 
 def test_prepare_run_options(monkeypatch):
     """``--force resample`` reaches planning, and the FC inflation space is collected."""
-    from fmripost_rapidtide.utils import collect, planning
+    from fmripost.utils import collect, planning
+
     from fmripost_rapidtide.utils.processing import FC_INFLATION_SPACE, REQUIRED_REFERENCES
     from fmripost_rapidtide.workflows.base import collect_bold_files, prepare_run
 
@@ -116,7 +117,8 @@ def test_prepare_run_options(monkeypatch):
 )
 def test_prepare_run_delay_space(monkeypatch, delay_space, expected):
     """The transforms to a template delay space are collected with --combine-delays."""
-    from fmripost_rapidtide.utils import collect
+    from fmripost.utils import collect
+
     from fmripost_rapidtide.utils.processing import FC_INFLATION_SPACE
     from fmripost_rapidtide.workflows.base import collect_bold_files, prepare_run
 
