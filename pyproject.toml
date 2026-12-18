@@ -142,6 +142,8 @@ python = "3.14.*"
 # ANTs (antsApplyTransforms); AFNI's 3dTshift, used for slice-timing correction,
 # is downloaded in the Dockerfile instead
 ants = ">=2.6"
+# Connectome Workbench (wb_command), for surface (GIFTI) and CIFTI outputs
+connectome-workbench-cli = ">=2.0"
 # nipype workflow graphs; npm tools in the container (svgo);
 # git-annex for TemplateFlow users with DataLad superdatasets
 git-annex = { version = "*", build = "alldep*" }
