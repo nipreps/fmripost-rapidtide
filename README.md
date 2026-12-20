@@ -18,8 +18,9 @@ low-frequency oscillation (sLFO) in the BOLD reference space, and the delay and 
 of the sLFO in each voxel, then removes the delayed sLFO from the BOLD series.
 It writes the delay and strength maps, the denoised BOLD series,
 rapidtide's time series as confounds, and measures of functional connectivity inflation.
-The denoised series and the delay map are also resampled to each space requested with
-`--output-spaces` (by default, MNI152NLin6Asym at 2 mm).
+The denoised series and the delay and strength maps are also written in each space requested
+with `--output-spaces` (by default, MNI152NLin6Asym at 2 mm; volumes or surfaces),
+and as CIFTI files with `--cifti-output`.
 
 ## Inputs
 
