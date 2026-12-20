@@ -684,7 +684,8 @@ def _build_parser(**kwargs):
         default=False,
         help=(
             'Also write the voxelwise lagged sLFO regressor in each output space '
-            '(--output-spaces). It is always written in the BOLD reference space.'
+            '(--output-spaces and --cifti-output), as the denoised series is. It is always '
+            'written in the BOLD reference space.'
         ),
     )
 
@@ -855,14 +856,18 @@ def _build_parser(**kwargs):
         nargs='*',
         action=OutputReferencesAction,
         help=(
-            'Spaces to write the denoised BOLD series in. Rapidtide runs in the BOLD '
-            'reference space of each run, and its denoised series is resampled to each '
-            'output space. Standard spaces take the form '
-            '``<SPACE>[:cohort-<label>][:res-<resolution>]``, where ``<SPACE>`` is a '
-            'TemplateFlow template; without ``res``, the template is sampled at the '
-            'resolution of the BOLD series. The nonstandard spaces ``T1w``/``anat`` (the '
-            'anatomical reference) and ``func``/``run``/``boldref`` (the BOLD reference) '
-            'are also supported. The default is ``MNI152NLin6Asym:res-2``. '
+            'Spaces to write the denoised BOLD series, and the delay and strength maps, in. '
+            'Rapidtide runs in the BOLD reference space of each run, and its denoised '
+            'series is resampled to each volumetric output space, or sampled onto each '
+            'surface space from the series resampled to the anatomical reference. Standard '
+            'spaces take the form ``<SPACE>[:cohort-<label>][:res-<resolution>]``, where '
+            '``<SPACE>`` is a TemplateFlow template; without ``res``, the template is '
+            'sampled at the resolution of the BOLD series. The nonstandard spaces '
+            '``T1w``/``anat`` (the anatomical reference) and ``func``/``run``/``boldref`` '
+            '(the BOLD reference) are also supported, and so are surface spaces '
+            '(``fsnative``, ``fsaverage`` with a ``den``, or ``fsLR`` with a ``den``), whose '
+            'outputs are GIFTI files of both hemispheres. The default is '
+            '``MNI152NLin6Asym:res-2``. '
             'Without any value, no denoised series are written. '
             'For details, see https://fmriprep.readthedocs.io/en/'
             f'{currentv.base_version if is_release else "latest"}/spaces.html'
@@ -876,10 +881,11 @@ def _build_parser(**kwargs):
         choices=('91k', '170k'),
         type=str,
         help=(
-            "Also process fMRIPrep's CIFTI dense time series (``space-fsLR``) at this "
-            'number of grayordinates (default: 91k). Not supported by fMRIPost-rapidtide '
-            "yet: rapidtide's delay map is estimated in the BOLD reference, and cannot be "
-            'mapped to grayordinates, so the workflow is not built with this option.'
+            'Also write the denoised BOLD series as a CIFTI dense time series '
+            '(``space-fsLR``) at this number of grayordinates (default: 91k), and the delay '
+            'and strength maps as CIFTI dense scalar files. They are sampled from the '
+            'series denoised in the BOLD reference, as fMRIPrep samples its own, so '
+            "fMRIPrep's surfaces and their registration to fsLR must be in its derivatives."
         ),
     )
     g_conf.add_argument(

@@ -667,8 +667,8 @@ class workflow(_Config):
     """Ignore selected aspects of the input dataset: ``slicetiming`` or
     ``fmap-jacobian`` (do not apply them, whatever fMRIPrep's records say)."""
     cifti_output = None
-    """Process fMRIPrep's CIFTI dense time series at ``'91k'`` or ``'170k'``
-    grayordinates. Not supported by fMRIPost-rapidtide yet."""
+    """Write the denoised series and the maps as CIFTI files at ``'91k'`` or ``'170k'``
+    grayordinates, sampled from the series denoised in the BOLD reference."""
     dummy_scans = None
     """Set a number of initial scans to be considered nonsteady states."""
     slice_time_ref = 0.5

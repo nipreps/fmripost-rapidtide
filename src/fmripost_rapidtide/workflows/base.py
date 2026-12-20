@@ -160,7 +160,6 @@ def init_single_subject_wf(subject_id: str):
     from fmripost_rapidtide.interfaces.reportlets import AboutSummary, SubjectSummary
     from fmripost_rapidtide.workflows.rapidtide import init_rapidtide_fit_wf
 
-    check_cifti_output()
     spaces = config.workflow.spaces
 
     workflow = Workflow(name=f'sub_{subject_id}_wf')
@@ -327,6 +326,7 @@ Functional data postprocessing
                 ('outputnode.runoptions', 'inputnode.runoptions'),
                 ('outputnode.timeseries', 'inputnode.timeseries'),
                 ('outputnode.delay_map', 'inputnode.delay_map'),
+                ('outputnode.strength_map', 'inputnode.strength_map'),
             ]),
         ])  # fmt:skip
 
@@ -374,35 +374,11 @@ Functional data postprocessing
                     ('outputnode.runoptions', 'inputnode.runoptions'),
                     ('outputnode.timeseries', 'inputnode.timeseries'),
                     ('outputnode.delay_map', 'inputnode.delay_map'),
+                    ('outputnode.strength_map', 'inputnode.strength_map'),
                 ]),
             ])  # fmt:skip
 
     return clean_datasinks(workflow)
-
-
-def check_cifti_output():
-    """Refuse ``--cifti-output``, which fMRIPost-rapidtide does not support yet.
-
-    Rapidtide removes the sLFO voxel by voxel, each voxel with the regressor shifted by
-    its own delay. Its delay map is estimated in the run's BOLD reference, so denoising
-    fMRIPrep's CIFTI dense time series would need a delay for every grayordinate.
-    Neither the delay map nor the denoised series can be mapped to grayordinates with
-    the transforms fMRIPost-rapidtide collects (fMRIPrep samples the cortex from its
-    surfaces), and rapidtide is not run on the CIFTI series itself.
-
-    Raises
-    ------
-    NotImplementedError
-        If ``--cifti-output`` is set.
-
-    """
-    if config.workflow.cifti_output:
-        raise NotImplementedError(
-            f'--cifti-output {config.workflow.cifti_output} is not supported yet: '
-            "fMRIPost-rapidtide denoises the BOLD series with rapidtide's voxelwise delay "
-            "map, which it cannot map to the grayordinates of fMRIPrep's CIFTI dense time "
-            'series. Run without --cifti-output.'
-        )
 
 
 @dataclasses.dataclass(frozen=True)
@@ -424,8 +400,11 @@ class RunSetup:
     run_inputs: object
     #: How the BOLD series rapidtide runs on is obtained
     plan: object
-    #: Plans of the output spaces the denoised series is resampled to
-    outputs: tuple
+    #: Plans of the output spaces the denoised series is resampled to (a
+    #: :class:`~fmripost.utils.planning.RunPlan`, see :func:`plan_outputs`)
+    outputs: object
+    #: Plan of the space the FC inflation confounds are computed in
+    fc_plan: object
     #: Number of volumes of the BOLD series
     n_volumes: int
     #: Number of initial volumes rapidtide skips
@@ -452,7 +431,8 @@ def prepare_run(bold_file: str) -> RunSetup:
     from fmripost_rapidtide.workflows.runs import fmriprep_dirs as find_fmriprep_dirs
     from fmripost_rapidtide.workflows.runs import log_run_inputs
 
-    output_spaces = get_output_spaces(config.workflow.spaces)
+    output_spaces = get_output_spaces(config.workflow.spaces, allow_surfaces=True)
+    cifti_density = config.workflow.cifti_output or None
 
     # Outputs of a multi-echo run describe the combined series, which has no echo
     name_source = drop_echo(bold_file)
@@ -471,6 +451,7 @@ def prepare_run(bold_file: str) -> RunSetup:
         processing_space=PROCESSING_SPACE,
         required_references=REQUIRED_REFERENCES,
         references=[*output_spaces, FC_INFLATION_SPACE, *delay_references()],
+        cifti_density=cifti_density,
         filters=config.execution.bids_filters,
     )
     log_run_inputs(run_inputs)
@@ -503,7 +484,14 @@ def prepare_run(bold_file: str) -> RunSetup:
     if missing:
         raise ValueError(f'Cannot run rapidtide on {run_name}: missing {", ".join(missing)}.')
 
-    outputs = plan_outputs(run_inputs, output_spaces)
+    outputs = plan_outputs(run_inputs, output_spaces, cifti_density=cifti_density)
+    try:
+        [fc_plan] = plan_outputs(run_inputs, [FC_INFLATION_SPACE]).outputs
+    except ValueError as error:
+        raise ValueError(
+            f'Cannot run rapidtide on {run_name}: the FC inflation confounds are computed '
+            f'in {FC_INFLATION_SPACE[0]}. {error}'
+        ) from error
 
     return RunSetup(
         bold_file=bold_file,
@@ -514,6 +502,7 @@ def prepare_run(bold_file: str) -> RunSetup:
         run_inputs=run_inputs,
         plan=plan,
         outputs=outputs,
+        fc_plan=fc_plan,
         n_volumes=n_volumes,
         skip_vols=skip_vols,
     )
@@ -523,29 +512,41 @@ def missing_for_rapidtide(run_inputs) -> list[str]:
     """List what rapidtide needs that fMRIPrep did not write for a run.
 
     The anatomical segmentation is warped to the run's BOLD reference, to make
-    rapidtide's tissue masks. The FC inflation confounds are computed in
-    MNI152NLin6Asym, 2 mm.
+    rapidtide's tissue masks. What the FC inflation confounds need (in
+    MNI152NLin6Asym, 2 mm) is checked when they are planned (see :func:`prepare_run`).
     """
-    from fmripost.utils.collect import template_key
-
     required = [
         ('anatomical segmentation', run_inputs.anat.get('dseg')),
         ('coregistration transforms', run_inputs.coreg_chain),
         ('coregistration BOLD reference', run_inputs.boldrefs.get('run')),
-        (
-            f'anatomical-to-{template_key(*FC_INFLATION_SPACE)} transform',
-            run_inputs.anat2std.get(template_key(*FC_INFLATION_SPACE)),
-        ),
     ]
     return [name for name, value in required if not value]
 
 
-def plan_outputs(run_inputs, output_spaces) -> tuple:
-    """Plan how the denoised series of a run is resampled to each output space.
+def plan_outputs(run_inputs, output_spaces, *, cifti_density: str | None = None):
+    """Plan how the denoised series of a run is written in each output space.
 
-    Rapidtide denoises the series in the run's BOLD reference. The denoised series is
-    written as is for ``func``-kind spaces, and resampled with fMRIPrep's coregistration
-    (and normalization) transforms for the others.
+    Rapidtide denoises the series in the run's BOLD reference, so every output space
+    is planned as made from it (:func:`~fmripost.utils.planning.plan_run` with
+    ``from_boldref=True``): the denoised series is written as is in ``func``, resampled
+    to volumes with fMRIPrep's coregistration and a chain of anatomical transforms
+    (fMRIPrep's and TemplateFlow's), and sampled onto surfaces and CIFTI grayordinates
+    from the series resampled to the anatomical reference (and MNI152NLin6Asym), as
+    fMRIPrep samples its own. The volumes that only surfaces and CIFTI files need are
+    internal plans.
+
+    Parameters
+    ----------
+    run_inputs : :class:`~fmripost.utils.collect.RunInputs`
+        The run's collected derivatives.
+    output_spaces : :obj:`list` of :obj:`tuple`
+        The output spaces, as ``(space, spec)`` pairs.
+    cifti_density : :obj:`str` or :obj:`None`
+        The grayordinate density of the CIFTI output (``--cifti-output``), if any.
+
+    Returns
+    -------
+    :class:`~fmripost.utils.planning.RunPlan`
 
     Raises
     ------
@@ -554,62 +555,72 @@ def plan_outputs(run_inputs, output_spaces) -> tuple:
         such space and what it misses.
 
     """
-    from fmripost.utils.collect import template_key
-    from fmripost.utils.planning import SpacePlan, is_native_resolution, space_kind
+    from fmripost.utils.planning import plan_run
 
-    plans = []
-    failures = []
-    for space, spec in output_spaces:
-        kind = space_kind(space, spec)
-        required = []
-        if kind != 'func':
-            required.append(('coregistration transforms', run_inputs.coreg_chain))
+    return plan_run(
+        run_inputs,
+        output_spaces,
+        processing_space=('func', {}),
+        required_references=(),
+        has_raw_bold=False,
+        multi_echo=False,
+        from_boldref=True,
+        cifti_density=cifti_density,
+    )
 
-        if kind == 'template':
-            required.append(
-                (
-                    f'anatomical-to-{template_key(space, spec)} transform',
-                    run_inputs.anat2std.get(template_key(space, spec)),
-                ),
+
+def series_kind(plan) -> str:
+    """Return the kind of a space's series: ``'volume'``, ``'surface'`` or ``'cifti'``.
+
+    Examples
+    --------
+    >>> from fmripost.utils.planning import SpacePlan
+    >>> series_kind(SpacePlan('fsnative', {}, 'generate', 'surface'))
+    'surface'
+    >>> series_kind(SpacePlan('fsLR', {'den': '91k'}, 'generate', 'cifti'))
+    'cifti'
+    >>> series_kind(SpacePlan('T1w', {}, 'generate', 'anat'))
+    'volume'
+
+    """
+    return plan.kind if plan.kind in ('surface', 'cifti') else 'volume'
+
+
+def _series_volumes(run_plan) -> set[str]:
+    """Keys of the volumes the denoised series is resampled to.
+
+    These are the volumetric output spaces other than ``func``, and the volumes that
+    the surfaces and CIFTI files are sampled from.
+    """
+    plans = {plan.key: plan for plan in run_plan.spaces}
+    needed = set()
+    for plan in run_plan.outputs:
+        if plan.kind == 'surface':
+            needed.update(plan.depends_on)
+        elif plan.kind == 'cifti':
+            surface_key, volume_key = plan.depends_on
+            needed.update(plans[surface_key].depends_on)
+            needed.add(volume_key)
+        elif plan.kind != 'func':
+            needed.add(plan.key)
+
+    return needed
+
+
+def _map_plan(run_plan, kinds=('volume', 'surface', 'cifti')):
+    """A run plan whose outputs are the output spaces of the given kinds, but ``func``."""
+    from fmripost.utils.planning import RunPlan
+
+    return RunPlan(
+        spaces=tuple(
+            dataclasses.replace(
+                plan,
+                internal=plan.internal or plan.kind == 'func' or series_kind(plan) not in kinds,
             )
-        elif kind == 'anat':
-            reference = run_inputs.anat.get('t1w_preproc')
-            if space == 'anat':
-                reference = reference or run_inputs.anat.get('t2w_preproc')
-
-            required += [
-                ('preprocessed anatomical reference', reference),
-                ('anatomical brain mask', run_inputs.anat.get('mask')),
-            ]
-
-        if kind != 'template' or is_native_resolution(spec):
-            required.append(('coregistration BOLD reference', run_inputs.boldrefs.get('run')))
-
-        missing = [name for name, value in required if not value]
-        if missing:
-            failures.append((f'{space}{spec or ""}', missing))
-            continue
-
-        plans.append(
-            SpacePlan(
-                space=space,
-                spec=spec,
-                action='generate',
-                kind=kind,
-                anat2std=(
-                    run_inputs.anat2std[template_key(space, spec)] if kind == 'template' else None
-                ),
-            )
-        )
-
-    if failures:
-        details = '\n'.join(f'- {key}: missing {", ".join(missing)}' for key, missing in failures)
-        raise ValueError(
-            f'Cannot resample the denoised series of {run_inputs.bold_file} to these '
-            f'output spaces:\n{details}'
-        )
-
-    return tuple(plans)
+            for plan in run_plan.spaces
+        ),
+        processing_key=run_plan.processing_key,
+    )
 
 
 def init_fit_single_run_wf(*, run: RunSetup, stage: str = 'single'):
@@ -643,6 +654,7 @@ def init_fit_single_run_wf(*, run: RunSetup, stage: str = 'single'):
                 'dseg_native',
                 'rapidtide_root',
                 'delay_map',
+                'strength_map',
                 'lagtcgenerator',
                 'valid_mask',
                 'runoptions',
@@ -710,6 +722,11 @@ def init_fit_single_run_wf(*, run: RunSetup, stage: str = 'single'):
             ('outputnode.timeseries', 'timeseries'),
         ]),
     ])  # fmt:skip
+    if stage != 'initial':
+        # The initial fit of combined delays writes no strength map: the refit does
+        workflow.connect([
+            (rapidtide_wf, outputnode, [('outputnode.strength_map', 'strength_map')]),
+        ])  # fmt:skip
 
     return clean_datasinks(workflow, source_file=run.name_source)
 
@@ -718,7 +735,9 @@ def init_denoise_single_run_wf(*, run: RunSetup, fixed_delays: bool = False):
     """Denoise a single run using rapidtide.
 
     The BOLD series is denoised in the run's BOLD reference, where rapidtide's delay
-    map was estimated. The denoised series is then resampled to each output space.
+    map was estimated. The denoised series is then resampled to each volumetric output
+    space, and sampled onto each surface space and CIFTI grayordinates (see
+    :func:`plan_outputs`). The delay and strength maps are written in each output space.
 
     Parameters
     ----------
@@ -735,12 +754,13 @@ def init_denoise_single_run_wf(*, run: RunSetup, fixed_delays: bool = False):
     rapidtide_root
     lagtcgenerator
     delay_map
+    strength_map
     valid_mask
     runoptions
     """
-    from fmripost.utils.collect import template_key
-    from fmripost.utils.planning import SpacePlan, space_kind
+    from fmripost.workflows.maps import init_map_to_spaces_wf
     from fmripost.workflows.resampling import get_target_grid
+    from fmripost.workflows.surfaces import init_bold_cifti_wf, init_bold_surface_wf
     from nipype.interfaces import utility as niu
     from niworkflows.engine.workflows import LiterateWorkflow as Workflow
 
@@ -769,6 +789,7 @@ def init_denoise_single_run_wf(*, run: RunSetup, fixed_delays: bool = False):
                 'rapidtide_root',
                 'lagtcgenerator',
                 'delay_map',
+                'strength_map',
                 'skip_vols',
                 'valid_mask',
                 'runoptions',
@@ -876,8 +897,8 @@ def init_denoise_single_run_wf(*, run: RunSetup, fixed_delays: bool = False):
         ]),
     ])  # fmt:skip
 
-    def _warp(bold_type, space_plan):
-        """Resample a series in the BOLD reference and the brain mask to a space.
+    def _warp(bold_type, space_plan, name=None):
+        """Resample a series in the BOLD reference and the brain mask to a volume.
 
         ``bold_type`` is ``'preprocessed'``, ``'denoised'`` (resampled with the delay
         map) or ``'slfo'`` (the voxelwise lagged sLFO regressor).
@@ -889,7 +910,7 @@ def init_denoise_single_run_wf(*, run: RunSetup, fixed_delays: bool = False):
             target=get_target_grid(space_plan, run_inputs),
             n_volumes=run.n_volumes,
             maps=maps,
-            name=f'warp_{bold_type}_to_{space_slug(space_plan)}_wf',
+            name=name or f'warp_{bold_type}_to_{space_slug(space_plan)}_wf',
         )
         workflow.connect([
             (inputnode, warp_wf, [
@@ -908,89 +929,226 @@ def init_denoise_single_run_wf(*, run: RunSetup, fixed_delays: bool = False):
 
         return warp_wf
 
+    def _sink(space_plan, name, **entities):
+        """A datasink for an output space: one per hemisphere of a surface space."""
+        kind = series_kind(space_plan)
+        if kind == 'volume':
+            # GIFTI and CIFTI files keep their extensions
+            entities['compress'] = True
+
+        interface = DerivativesDataSink(**entities, **space_plan.entities)
+        if kind != 'surface':
+            return pe.Node(interface, name=name, run_without_submitting=True)
+
+        sink = pe.MapNode(
+            interface,
+            iterfield=['in_file', 'hemi'],
+            name=name,
+            run_without_submitting=True,
+        )
+        sink.inputs.hemi = ['L', 'R']
+        return sink
+
+    def _with_cifti_metadata(source, field, sink, cifti_source, cifti_field, name):
+        """Write the sidecar of a CIFTI file: ``field``'s metadata and its grayordinates'."""
+        merge = pe.Node(
+            niu.Function(function=_merge_metadata, output_names=['metadata']),
+            name=name,
+            run_without_submitting=True,
+        )
+        workflow.connect([
+            (source, merge, [(field, 'metadata')]),
+            (cifti_source, merge, [(cifti_field, 'metadata_file')]),
+            (merge, sink, [('metadata', 'meta_dict')]),
+        ])  # fmt:skip
+
     # Write the denoised series (and, with --resample-slfo, the lagged sLFO regressor)
     # in each output space. Denoising was done in the run's BOLD reference, so the
-    # series are resampled with the coregistration (and normalization) transforms only.
-    denoised_warps = {}
-    for space_plan in run.outputs:
-        ds_denoised_bold = pe.Node(
-            DerivativesDataSink(
-                compress=True,
-                desc='denoised',
-                suffix='bold',
-                **space_plan.entities,
-            ),
-            name=f'ds_denoised_bold_{space_slug(space_plan)}',
-            run_without_submitting=True,
-        )
-        workflow.connect([
-            (denoise_bold, ds_denoised_bold, [(('denoised_json', load_json), 'meta_dict')]),
-        ])  # fmt:skip
+    # series are resampled with the coregistration and anatomical transforms only, and
+    # sampled from the anatomical (and MNI152NLin6Asym) volumes onto surfaces and CIFTI
+    # grayordinates.
+    run_plan = run.outputs
+    plans = {space_plan.key: space_plan for space_plan in run_plan.spaces}
+    series_volumes = _series_volumes(run_plan)
+    series = {'denoised': (denoise_bold, 'denoised_json', load_json)}
+    if config.workflow.resample_slfo:
+        series['slfo'] = (rapidtide_confounds_wf, 'outputnode.slfo_json', load_json)
 
+    series_entities = {'denoised': {'desc': 'denoised'}, 'slfo': {'desc': 'sLFO'}}
+    warps = {bold_type: {} for bold_type in series}
+    for space_plan in run_plan.topological():
+        slug = space_slug(space_plan)
+        kind = series_kind(space_plan)
         if space_plan.kind == 'func':
-            # The lagged sLFO regressor is already written in this space
-            workflow.connect([(denoise_bold, ds_denoised_bold, [('denoised', 'in_file')])])
+            if not space_plan.internal:
+                # The lagged sLFO regressor is already written in this space
+                ds_denoised_bold = _sink(
+                    space_plan,
+                    f'ds_denoised_bold_{slug}',
+                    desc='denoised',
+                    suffix='bold',
+                )
+                workflow.connect([
+                    (denoise_bold, ds_denoised_bold, [
+                        ('denoised', 'in_file'),
+                        (('denoised_json', load_json), 'meta_dict'),
+                    ]),
+                ])  # fmt:skip
+
             continue
 
-        denoised_warps[space_plan.key] = _warp('denoised', space_plan)
-        ds_delay_map = pe.Node(
-            DerivativesDataSink(
-                compress=True,
+        if kind == 'volume':
+            if space_plan.key not in series_volumes:
+                continue
+
+            for bold_type in series:
+                warps[bold_type][space_plan.key] = _warp(bold_type, space_plan)
+
+            if space_plan.internal:
+                continue
+
+            ds_delay_map = _sink(
+                space_plan,
+                f'ds_delay_map_{slug}',
                 desc='delay',
                 suffix='boldmap',
-                **space_plan.entities,
-            ),
-            name=f'ds_delay_map_{space_slug(space_plan)}',
-            run_without_submitting=True,
-        )
-        workflow.connect([
-            (denoised_warps[space_plan.key], ds_denoised_bold, [('outputnode.bold', 'in_file')]),
-            (denoised_warps[space_plan.key], ds_delay_map, [('outputnode.delay_map', 'in_file')]),
-            (inputnode, ds_delay_map, [(('delay_map', _sidecar), 'meta_dict')]),
-        ])  # fmt:skip
-
-        if config.workflow.resample_slfo:
-            warp_slfo = _warp('slfo', space_plan)
-            ds_slfo = pe.Node(
-                DerivativesDataSink(
-                    compress=True,
-                    desc='sLFO',
-                    suffix='bold',
-                    **space_plan.entities,
-                ),
-                name=f'ds_slfo_{space_slug(space_plan)}',
-                run_without_submitting=True,
             )
             workflow.connect([
-                (warp_slfo, ds_slfo, [('outputnode.bold', 'in_file')]),
-                (rapidtide_confounds_wf, ds_slfo, [
-                    (('outputnode.slfo_json', load_json), 'meta_dict'),
+                (warps['denoised'][space_plan.key], ds_delay_map, [
+                    ('outputnode.delay_map', 'in_file'),
                 ]),
+                (inputnode, ds_delay_map, [(('delay_map', _sidecar), 'meta_dict')]),
             ])  # fmt:skip
+        elif space_plan.internal:
+            # A surface that only a CIFTI file is sampled from
+            continue
 
-    resampled = [space_plan.key for space_plan in run.outputs if space_plan.kind != 'func']
-    if resampled:
-        series = (
-            'The denoised BOLD series, the lagged sLFO regressor'
-            if config.workflow.resample_slfo
-            else 'The denoised BOLD series'
+        for bold_type, (source, field, read) in series.items():
+            name = 'ds_denoised_bold' if bold_type == 'denoised' else 'ds_slfo'
+            sink = _sink(
+                space_plan,
+                f'{name}_{slug}',
+                suffix='bold',
+                **series_entities[bold_type],
+            )
+            if kind == 'volume':
+                sampled, sampled_field = warps[bold_type][space_plan.key], 'outputnode.bold'
+            elif kind == 'surface':
+                [anat_key] = space_plan.depends_on
+                sampled = init_bold_surface_wf(
+                    plan=space_plan,
+                    run_inputs=run_inputs,
+                    omp_nthreads=config.nipype.omp_nthreads,
+                    mem_gb=mem_gb['resampled'],
+                    name=f'surf_{bold_type}_{slug}_wf',
+                    data=SERIES_NAMES[bold_type],
+                )
+                sampled_field = 'outputnode.bold_gifti'
+                workflow.connect([
+                    (warps[bold_type][anat_key], sampled, [
+                        ('outputnode.bold', 'inputnode.bold_anat'),
+                    ]),
+                ])  # fmt:skip
+            else:
+                surface_key, volume_key = space_plan.depends_on
+                surface_plan = plans[surface_key]
+                [anat_key] = surface_plan.depends_on
+                sampled = init_bold_cifti_wf(
+                    plan=space_plan,
+                    surface_plan=surface_plan,
+                    run_inputs=run_inputs,
+                    repetition_time=run.metadata['RepetitionTime'],
+                    omp_nthreads=config.nipype.omp_nthreads,
+                    mem_gb=mem_gb['resampled'],
+                    name=f'cifti_{bold_type}_{slug}_wf',
+                    data=SERIES_NAMES[bold_type],
+                )
+                sampled_field = 'outputnode.bold_cifti'
+                workflow.connect([
+                    (warps[bold_type][anat_key], sampled, [
+                        ('outputnode.bold', 'inputnode.bold_anat'),
+                    ]),
+                    (warps[bold_type][volume_key], sampled, [
+                        ('outputnode.bold', 'inputnode.bold_std'),
+                    ]),
+                ])  # fmt:skip
+
+            if kind != 'volume':
+                # The methods are in fMRIPost-rapidtide's own description
+                sampled.__desc__ = None
+
+            workflow.connect([(sampled, sink, [(sampled_field, 'in_file')])])
+            if kind == 'cifti':
+                _with_cifti_metadata(
+                    source,
+                    (field, read),
+                    sink,
+                    sampled,
+                    'outputnode.cifti_metadata',
+                    name=f'metadata_{name}_{slug}',
+                )
+            else:
+                workflow.connect([(source, sink, [((field, read), 'meta_dict')])])
+
+    # rapidtide's maps in the output spaces: the delay map is resampled to volumes with
+    # nearest-neighbor interpolation (above), so that voxels where the fit failed do not
+    # blend into fitted ones, and sampled onto surfaces linearly; the strength map is
+    # resampled linearly to every output space
+    map_wfs = {}
+    surface_outputs = [
+        space_plan for space_plan in run_plan.outputs if series_kind(space_plan) != 'volume'
+    ]
+    if surface_outputs:
+        map_wfs['delay_map'] = init_map_to_spaces_wf(
+            run_plan=_map_plan(run_plan, kinds=('surface', 'cifti')),
+            run_inputs=run_inputs,
+            order=1,
+            output_dtype='float32',
+            data='delay map',
+            omp_nthreads=config.nipype.omp_nthreads,
+            name='delay_to_surfaces_wf',
         )
-        workflow.__postdesc__ += (
-            f'{series} and the delay map were resampled to '
-            f"{list_to_str(resampled)} with *fMRIPrep*'s coregistration and "
-            'normalization transforms (the delay map with nearest-neighbor interpolation).\n'
+
+    if any(space_plan.kind != 'func' for space_plan in run_plan.outputs):
+        map_wfs['strength_map'] = init_map_to_spaces_wf(
+            run_plan=_map_plan(run_plan),
+            run_inputs=run_inputs,
+            order=1,
+            output_dtype='float32',
+            data='strength map',
+            omp_nthreads=config.nipype.omp_nthreads,
+            name='strength_to_spaces_wf',
         )
+
+    for map_name, map_wf in map_wfs.items():
+        map_wf.__desc__ = None
+        workflow.connect([(inputnode, map_wf, [(map_name, 'inputnode.in_file')])])
+        desc = map_name.removesuffix('_map')
+        for space_plan in run_plan.outputs:
+            kind = series_kind(space_plan)
+            if space_plan.kind == 'func' or (map_name == 'delay_map' and kind == 'volume'):
+                continue
+
+            slug = space_slug(space_plan)
+            sink = _sink(space_plan, f'ds_{map_name}_{slug}', desc=desc, suffix='boldmap')
+            workflow.connect([(map_wf, sink, [(f'outputnode.{slug}', 'in_file')])])
+            if kind == 'cifti':
+                _with_cifti_metadata(
+                    inputnode,
+                    (map_name, _sidecar),
+                    sink,
+                    map_wf,
+                    f'outputnode.{slug}_metadata',
+                    name=f'metadata_{map_name}_{slug}',
+                )
+            else:
+                workflow.connect([(inputnode, sink, [((map_name, _sidecar), 'meta_dict')])])
+
+    workflow.__postdesc__ += _outputs_desc(run_plan)
 
     # Generate non-rapidtide confounds (e.g., FC inflation metric) in MNI152NLin6Asym,
     # reusing the denoised series of that output space if it was requested
-    fc_space, fc_spec = FC_INFLATION_SPACE
-    fc_plan = SpacePlan(
-        space=fc_space,
-        spec=fc_spec,
-        action='generate',
-        kind=space_kind(fc_space, fc_spec),
-        anat2std=run_inputs.anat2std[template_key(fc_space, fc_spec)],
-    )
+    fc_plan = run.fc_plan
     denoising_confounds_wf = init_denoising_confounds_wf(
         bold_file=run.name_source,
         mem_gb=mem_gb,
@@ -1005,7 +1163,17 @@ def init_denoise_single_run_wf(*, run: RunSetup, fixed_delays: bool = False):
         'for each window.\n'
     )
     warp_preprocessed = _warp('preprocessed', fc_plan)
-    warp_denoised = denoised_warps.get(fc_plan.key) or _warp('denoised', fc_plan)
+    # The volume of an output space, unless it is on the grid of the CIFTI atlas
+    output_plan = plans.get(fc_plan.key)
+    reuse = output_plan is not None and not output_plan.internal and not output_plan.target_image
+    if reuse:
+        warp_denoised = warps['denoised'][fc_plan.key]
+    else:
+        warp_denoised = _warp(
+            'denoised',
+            fc_plan,
+            name=f'warp_denoised_to_{space_slug(fc_plan)}_fcinflation_wf',
+        )
     workflow.connect([
         (warp_preprocessed, denoising_confounds_wf, [
             ('outputnode.bold', 'inputnode.preprocessed_bold'),
@@ -1034,6 +1202,104 @@ def init_denoise_single_run_wf(*, run: RunSetup, fixed_delays: bool = False):
     return clean_datasinks(workflow, source_file=run.name_source)
 
 
+#: What each series written in the output spaces is, for the methods text
+SERIES_NAMES = {
+    'denoised': 'denoised BOLD series',
+    'slfo': 'lagged sLFO regressor',
+}
+
+
+def _outputs_desc(run_plan) -> str:
+    """Describe how the outputs were written in the output spaces, for the boilerplate.
+
+    Examples
+    --------
+    >>> from fmripost.utils.planning import RunPlan, SpacePlan
+    >>> run_plan = RunPlan(
+    ...     spaces=(
+    ...         SpacePlan('func', {}, 'generate', 'func'),
+    ...         SpacePlan('T1w', {}, 'generate', 'anat', internal=True),
+    ...         SpacePlan('MNI152NLin6Asym', {'res': '2'}, 'generate', 'template'),
+    ...         SpacePlan('fsnative', {}, 'generate', 'surface', depends_on=('T1w',)),
+    ...     ),
+    ...     processing_key='func',
+    ... )
+    >>> print(_outputs_desc(run_plan))  # doctest: +ELLIPSIS
+    The denoised BOLD series and the delay map were resampled to MNI152NLin6Asym:res-2...
+    The denoised BOLD series and the delay map were sampled onto fsnative...
+    >>> _outputs_desc(RunPlan(spaces=run_plan.spaces[:1], processing_key='func'))
+    ''
+
+    """
+    from fmripost.workflows.resampling import _nipost_version
+
+    series = (
+        'The denoised BOLD series, the lagged sLFO regressor'
+        if config.workflow.resample_slfo
+        else 'The denoised BOLD series'
+    )
+    volumes = [
+        space_plan.key
+        for space_plan in run_plan.outputs
+        if space_plan.kind != 'func' and series_kind(space_plan) == 'volume'
+    ]
+    surfaces = [
+        _space_name(space_plan)
+        for space_plan in run_plan.outputs
+        if series_kind(space_plan) != 'volume'
+    ]
+    desc = ''
+    if volumes:
+        desc += (
+            f'{series} and the delay map were resampled to {list_to_str(volumes)} '
+            "with *fMRIPrep*'s coregistration and anatomical transforms, in a single step "
+            f'with *nipost* {_nipost_version()} (the delay map with nearest-neighbor '
+            'interpolation).\n'
+        )
+
+    if surfaces:
+        desc += (
+            f'{series} and the delay map were sampled onto {list_to_str(surfaces)} '
+            'from the series resampled to the anatomical reference (and, for CIFTI, to '
+            "MNI152NLin6Asym), as *fMRIPrep* samples its own, with *fMRIPrep*'s surfaces "
+            'and their registration to the templates.\n'
+        )
+
+    if volumes or surfaces:
+        desc += (
+            'The strength map was resampled (or sampled) to each of them in the same way, '
+            'with linear interpolation.\n'
+        )
+
+    return desc
+
+
+def _space_name(plan) -> str:
+    """Name an output space for the boilerplate, with its surface or CIFTI density.
+
+    Examples
+    --------
+    >>> from fmripost.utils.planning import SpacePlan
+    >>> _space_name(SpacePlan('fsLR', {'den': '91k'}, 'generate', 'cifti'))
+    'fsLR (den-91k)'
+    >>> _space_name(SpacePlan('fsnative', {}, 'generate', 'surface'))
+    'fsnative'
+
+    """
+    if plan.spec.get('den'):
+        return f'{plan.space} (den-{plan.spec["den"]})'
+
+    return plan.key
+
+
+def _merge_metadata(metadata, metadata_file):
+    """Merge a file's metadata with a CIFTI file's (a JSON file), which take precedence."""
+    import json
+    from pathlib import Path
+
+    return {**(metadata or {}), **json.loads(Path(metadata_file).read_text())}
+
+
 def init_warp_boldref_series_wf(
     *,
     run_inputs,
@@ -1043,11 +1309,11 @@ def init_warp_boldref_series_wf(
     maps=(),
     name='warp_boldref_series_wf',
 ):
-    """Resample a BOLD series and its mask from the run's BOLD reference to a space.
+    """Resample a BOLD series and its mask from the run's BOLD reference to a volume.
 
     The series is already corrected for head motion and susceptibility distortions,
-    so only fMRIPrep's coregistration (and, for templates, normalization) transforms
-    are applied, in one step with nipost.
+    so only fMRIPrep's coregistration and the plan's chain of anatomical transforms
+    (fMRIPrep's and TemplateFlow's) are applied, in one step with nipost.
 
     Inputs
     ------
@@ -1074,6 +1340,7 @@ def init_warp_boldref_series_wf(
         NiPostResampleImage,
         estimate_resample_mem_gb,
     )
+    from fmripost.workflows.maps import FUNC, map_chain
     from nipype.interfaces import utility as niu
     from niworkflows.engine.workflows import LiterateWorkflow as Workflow
 
@@ -1084,9 +1351,8 @@ def init_warp_boldref_series_wf(
     inputnode = pe.Node(niu.IdentityInterface(fields=fields), name='inputnode')
     outputnode = pe.Node(niu.IdentityInterface(fields=fields), name='outputnode')
 
-    transforms = list(run_inputs.coreg_chain)
-    if plan.kind == 'template':
-        transforms.append(plan.anat2std)
+    transforms, inverse = map_chain(run_inputs, FUNC, plan)
+    anat2target, anat2target_inverse = plan.anat_chain
 
     resample_mem_gb = estimate_resample_mem_gb(
         (*nb.load(run_inputs.boldrefs['run']).shape[:3], n_volumes),
@@ -1102,17 +1368,23 @@ def init_warp_boldref_series_wf(
         n_procs=config.nipype.omp_nthreads,
         mem_gb=resample_mem_gb,
     )
-    if plan.kind == 'template':
-        resample.inputs.anat2std_xfm = plan.anat2std
+    if anat2target:
+        resample.inputs.anat2target_xfms = list(anat2target)
+        resample.inputs.anat2target_inverse = list(anat2target_inverse)
 
     resample_mask = pe.Node(
-        NiPostResampleImage(transforms=transforms, order=0),
+        NiPostResampleImage(transforms=transforms, inverse=inverse, order=0),
         name='resample_mask',
     )
     resample_maps = {
         map_name: pe.Node(
             # Nearest neighbor, so voxels where the fit failed (0) do not blend into fitted ones
-            NiPostResampleImage(transforms=transforms, order=0, output_dtype='float32'),
+            NiPostResampleImage(
+                transforms=transforms,
+                inverse=inverse,
+                order=0,
+                output_dtype='float32',
+            ),
             name=f'resample_{map_name}',
         )
         for map_name in maps

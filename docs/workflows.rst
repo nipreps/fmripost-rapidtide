@@ -33,10 +33,14 @@ the same step cannot be both forced and ignored.
 With ``--force slicetiming``, or without a record of the reference time *fMRIPrep*
 used, the series is slice-time corrected to ``--slice-time-ref``.
 
-The denoised series is then resampled to each output space (``--output-spaces``)
-with *fMRIPrep*'s coregistration and normalization transforms.
+The denoised series is then resampled to each volumetric output space (``--output-spaces``)
+with *fMRIPrep*'s coregistration transforms and a chain of its (and TemplateFlow's)
+anatomical transforms, and sampled onto each surface space, and CIFTI grayordinates
+(``--cifti-output``), from the series resampled to the anatomical reference (and to
+MNI152NLin6Asym), as *fMRIPrep* samples its own. The delay and strength maps are written in
+each output space too.
 The functional connectivity inflation confounds and the carpet plots are always computed
-in ``MNI152NLin6Asym`` at 2 mm, so only *fMRIPrep*'s transforms to that space are needed.
+in ``MNI152NLin6Asym`` at 2 mm, so the transforms to that space are always needed.
 
 Combining delay maps across runs
 --------------------------------
@@ -92,10 +96,6 @@ The report shows how well the runs' delay maps agree, in the delay space:
 
 Each run's own delay map, from the first fit, is shown in its section of the report.
 
-*fMRIPrep*'s CIFTI dense time series (``--cifti-output``) are not supported yet:
-rapidtide removes the sLFO voxel by voxel, with the delay map it estimates in the
-BOLD reference, and that map cannot be mapped to grayordinates with the transforms
-*fMRIPost-rapidtide* uses. The option is accepted, but the workflow is not built with it.
 ``--error-on-warnings`` turns warnings of *fMRIPost-rapidtide*'s checks of its inputs
 and outputs into errors.
 

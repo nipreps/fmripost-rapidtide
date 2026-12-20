@@ -54,17 +54,15 @@ def test_init_rapidtide_fit_wf(tmp_path_factory):
         assert wf.name == 'rapidtide_task_rest_wf'
 
 
-def test_cifti_output_not_supported():
-    """``--cifti-output`` is accepted by the parser, but the workflow is not built."""
+def test_cifti_output_needs_surfaces(monkeypatch):
+    """``--cifti-output`` samples the denoised series from fMRIPrep's surfaces."""
     from fmripost_rapidtide.workflows.base import init_single_subject_wf
 
     with mock_config():
-        config.workflow.cifti_output = '91k'
-        try:
-            with pytest.raises(NotImplementedError, match='--cifti-output 91k'):
-                init_single_subject_wf('01')
-        finally:
-            config.workflow.cifti_output = None
+        monkeypatch.setattr(config.workflow, 'cifti_output', '91k')
+        # The mock dataset has no surfaces
+        with pytest.raises(ValueError, match='Cannot generate these output spaces'):
+            init_single_subject_wf('01')
 
 
 def test_prepare_run_options(monkeypatch):
@@ -78,7 +76,9 @@ def test_prepare_run_options(monkeypatch):
 
     def _record(name, func):
         def wrapper(*args, **kwargs):
-            calls[name] = kwargs
+            # The first call to plan_run plans the series rapidtide runs on; the others
+            # plan the output spaces and the FC inflation space
+            calls.setdefault(name, kwargs)
             return func(*args, **kwargs)
 
         return wrapper
@@ -94,8 +94,15 @@ def test_prepare_run_options(monkeypatch):
         assert FC_INFLATION_SPACE in calls['collect_run']['references']
         assert calls['plan_run']['force_resample'] is False
         assert [space_plan.key for space_plan in run.plan.spaces] == ['func']
+        # The output spaces and the FC inflation space are made from the BOLD reference
+        assert [space_plan.key for space_plan in run.outputs.outputs] == [
+            'MNI152NLin6Asym:res-2',
+        ]
+        assert run.fc_plan.key == 'MNI152NLin6Asym:res-2'
+        assert run.fc_plan.source == 'input'
 
         # Without raw BOLD, forcing resampling cannot generate the BOLD reference series
+        calls.clear()
         config.workflow.force = ['resample']
         try:
             with pytest.raises(ValueError, match='resampling was forced'):

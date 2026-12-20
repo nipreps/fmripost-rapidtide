@@ -85,6 +85,7 @@ Files without a ``space`` entity are in the run's BOLD reference space, where ra
       sub-<label>_[specifiers]_recording-oversampled_desc-sLFO_timeseries.json
       sub-<label>_[specifiers]_desc-denoised_bold.nii.gz
       sub-<label>_[specifiers]_space-<label>_desc-delay_boldmap.nii.gz
+      sub-<label>_[specifiers]_space-<label>_desc-strength_boldmap.nii.gz
       sub-<label>_[specifiers]_space-<label>_desc-denoised_bold.nii.gz
       sub-<label>_[specifiers]_space-<label>_desc-sLFO_bold.nii.gz
 
@@ -93,12 +94,39 @@ in each voxel, and ``desc-strength_boldmap`` is the maximum correlation between 
 and the delayed sLFO regressor.
 ``desc-sLFO_bold`` holds the delayed sLFO regressor of each voxel, and ``desc-denoised_bold`` is
 the BOLD series with those regressors removed.
-The denoised series and the delay map are resampled to each requested output space
-(``space-<label>``) with *fMRIPrep*'s coregistration and normalization transforms;
-the delay map uses nearest-neighbor interpolation, so that voxels without a delay estimate (0)
-do not blend into neighboring estimates.
+The denoised series and the delay and strength maps are resampled to each requested volumetric
+output space (``space-<label>``) in a single step, with *fMRIPrep*'s coregistration transforms and
+a chain of its (and TemplateFlow's) anatomical transforms; nothing is registered anew.
+The delay map uses nearest-neighbor interpolation, so that voxels without a delay estimate (0)
+do not blend into neighboring estimates, and the strength map linear interpolation.
 With ``--resample-slfo``, the delayed sLFO regressors (``desc-sLFO_bold``) are resampled to each
 output space too; they are always written in the BOLD reference space.
+
+On surface spaces (``fsnative``, ``fsaverage:den-<density>``, ``fsLR:den-<density>``), the
+series are sampled, as *fMRIPrep* samples its own, from the series resampled to the anatomical
+reference, with *fMRIPrep*'s surfaces and their registration to the template.
+They are GIFTI files of each hemisphere, and the maps (sampled from the maps resampled linearly
+to the anatomical reference) shape GIFTI files::
+
+  sub-<label>/
+    func/
+      sub-<label>_[specifiers]_hemi-<L|R>_space-<label>[_den-<density>]_desc-denoised_bold.func.gii
+      sub-<label>_[specifiers]_hemi-<L|R>_space-<label>[_den-<density>]_desc-sLFO_bold.func.gii
+      sub-<label>_[specifiers]_hemi-<L|R>_space-<label>[_den-<density>]_desc-delay_boldmap.shape.gii
+      sub-<label>_[specifiers]_hemi-<L|R>_space-<label>[_den-<density>]_desc-strength_boldmap.shape.gii
+
+With ``--cifti-output``, the series are CIFTI dense time series, made from the series sampled
+onto fsLR and the series resampled to MNI152NLin6Asym, and the maps CIFTI dense scalar files::
+
+  sub-<label>/
+    func/
+      sub-<label>_[specifiers]_space-fsLR_den-<density>_desc-denoised_bold.dtseries.nii
+      sub-<label>_[specifiers]_space-fsLR_den-<density>_desc-sLFO_bold.dtseries.nii
+      sub-<label>_[specifiers]_space-fsLR_den-<density>_desc-delay_boldmap.dscalar.nii
+      sub-<label>_[specifiers]_space-fsLR_den-<density>_desc-strength_boldmap.dscalar.nii
+
+The series are denoised in the BOLD reference, voxel by voxel, and then sampled: no regression
+is done on the surfaces.
 
 With ``--combine-delays``, ``desc-delay_boldmap`` is the combined delay map each run was denoised
 with, in the run's BOLD reference, and the other outputs come from the fit with that map.
