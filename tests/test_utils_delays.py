@@ -305,6 +305,11 @@ def test_delay_transforms_template_chain(tmp_path):
     assert transforms.from_space == (coreg,)
     assert transforms.from_space_inverse == (True,)
 
+    # Without an anatomical reference, ``anat`` names no space
+    no_anat = dataclasses.replace(run_inputs, anat={})
+    with pytest.raises(ValueError, match='in anat: missing transform chain'):
+        delay_transforms(no_anat, 'anat')
+
 
 @dataclasses.dataclass(frozen=True)
 class _Run:
