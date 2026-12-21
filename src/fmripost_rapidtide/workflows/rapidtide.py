@@ -726,10 +726,6 @@ def _describe_rapidtide() -> str:
             f'from {workflow.numnull} null correlations [@rapidtide_hocke2016].'
         )
 
-    derivs = ''
-    if workflow.regressderivs:
-        derivs = f', with its temporal derivatives up to order {workflow.regressderivs},'
-
     return f"""\
 Systemic low-frequency oscillations (sLFOs) of the blood oxygenation signal
 were characterized and removed with *rapidtide* {rapidtide_version} [@rapidtide],
@@ -744,6 +740,16 @@ The initial sLFO regressor was the mean signal of gray-matter voxels.
 The regressor was then refined by realigning the voxels' time series by their delays
 and combining them, and the delays were estimated again from the refined regressor.
 {significance}
+"""
+
+
+def describe_denoising() -> str:
+    """Describe the removal of the sLFO, with the settings in effect, for the boilerplate."""
+    derivs = ''
+    if config.workflow.regressderivs:
+        derivs = f', with its temporal derivatives up to order {config.workflow.regressderivs},'
+
+    return f"""\
 The delayed sLFO regressor{derivs} was regressed out of the time series of each voxel
 with *rapidtide*'s `retroregress` [@rapidtide_erdogan2016].
 """
