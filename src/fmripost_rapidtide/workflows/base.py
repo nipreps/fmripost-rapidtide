@@ -484,7 +484,12 @@ def prepare_run(bold_file: str) -> RunSetup:
     if missing:
         raise ValueError(f'Cannot run rapidtide on {run_name}: missing {", ".join(missing)}.')
 
-    outputs = plan_outputs(run_inputs, output_spaces, cifti_density=cifti_density)
+    outputs = plan_outputs(
+        run_inputs,
+        output_spaces,
+        cifti_density=cifti_density,
+        ignore_goodvoxels='goodvoxels' in (config.workflow.ignore or ()),
+    )
     try:
         [fc_plan] = plan_outputs(run_inputs, [FC_INFLATION_SPACE]).outputs
     except ValueError as error:
@@ -523,7 +528,13 @@ def missing_for_rapidtide(run_inputs) -> list[str]:
     return [name for name, value in required if not value]
 
 
-def plan_outputs(run_inputs, output_spaces, *, cifti_density: str | None = None):
+def plan_outputs(
+    run_inputs,
+    output_spaces,
+    *,
+    cifti_density: str | None = None,
+    ignore_goodvoxels: bool = False,
+):
     """Plan how the denoised series of a run is written in each output space.
 
     Rapidtide denoises the series in the run's BOLD reference, so every output space
@@ -543,6 +554,8 @@ def plan_outputs(run_inputs, output_spaces, *, cifti_density: str | None = None)
         The output spaces, as ``(space, spec)`` pairs.
     cifti_density : :obj:`str` or :obj:`None`
         The grayordinate density of the CIFTI output (``--cifti-output``), if any.
+    ignore_goodvoxels : :obj:`bool`
+        Sample onto surfaces without fMRIPrep's good-voxels mask (``--ignore goodvoxels``).
 
     Returns
     -------
@@ -565,6 +578,7 @@ def plan_outputs(run_inputs, output_spaces, *, cifti_density: str | None = None)
         has_raw_bold=False,
         multi_echo=False,
         from_boldref=True,
+        ignore_goodvoxels=ignore_goodvoxels,
         cifti_density=cifti_density,
     )
 
