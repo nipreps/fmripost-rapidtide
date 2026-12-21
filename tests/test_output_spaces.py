@@ -124,7 +124,7 @@ def test_strength_map_reaches_denoising():
 
 
 @pytest.fixture
-def surface_plans(templates, monkeypatch):
+def surface_plans(templates, monkeypatch, tmp_path):
     """Plan fsnative and CIFTI (fsLR, 91k) output spaces, with fake surface workflows.
 
     The mock run has no surfaces, so ``plan_run`` adds the generated surface plans to
@@ -132,6 +132,8 @@ def surface_plans(templates, monkeypatch):
     surface, and the CIFTI file made from it and an internal MNI152NLin6Asym volume.
     The surface and CIFTI workflows are stand-ins that record their arguments.
     """
+    import nibabel as nb
+    import numpy as np
     from fmripost.utils import planning
     from fmripost.utils.planning import RunPlan, SpacePlan
     from fmripost.workflows import surfaces
@@ -141,9 +143,16 @@ def surface_plans(templates, monkeypatch):
 
     calls = {'surface': [], 'cifti': []}
     plan_run = planning.plan_run
+    # The planner only generates surfaces with the subject's own
+    midthickness = {}
+    for hemi in 'LR':
+        midthickness[hemi] = str(tmp_path / f'hemi-{hemi}_midthickness.surf.gii')
+        coordinates = nb.gifti.GiftiDataArray(np.zeros((12, 3), dtype='float32'))
+        nb.GiftiImage(darrays=[coordinates]).to_filename(midthickness[hemi])
     mni6 = ('MNI152NLin6Asym', {'res': '2'})
 
     def _plan_run(run_inputs, spaces, *, cifti_density=None, **kwargs):
+        run_inputs.surfaces['midthickness'] = midthickness
         if not kwargs.get('from_boldref'):
             return plan_run(run_inputs, spaces, cifti_density=cifti_density, **kwargs)
 

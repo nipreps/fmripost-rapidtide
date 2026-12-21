@@ -1,5 +1,6 @@
 """Workflows to combine rapidtide's delay maps across runs (``--combine-delays``)."""
 
+from fmripost.workflows.runs import estimate_datasink_mem_gb
 from nipype.interfaces import utility as niu
 from nipype.pipeline import engine as pe
 
@@ -191,7 +192,7 @@ def init_combine_delays_wf(*, group, space: str, spec: dict, method: str, name: 
             **delay_space_entities(space, spec),
         ),
         name='ds_combined',
-        run_without_submitting=True,
+        mem_gb=estimate_datasink_mem_gb(),
     )
     ds_combined_mask = pe.Node(
         DerivativesDataSink(
@@ -203,7 +204,7 @@ def init_combine_delays_wf(*, group, space: str, spec: dict, method: str, name: 
             **delay_space_entities(space, spec),
         ),
         name='ds_combined_mask',
-        run_without_submitting=True,
+        mem_gb=estimate_datasink_mem_gb(),
     )
     workflow.connect([
         (combine, sources, [('metadata', 'metadata')]),
@@ -260,7 +261,7 @@ def init_combine_delays_wf(*, group, space: str, spec: dict, method: str, name: 
                 **delay_space_entities(space, spec),
             ),
             name=f'ds_report_{desc}',
-            run_without_submitting=True,
+            mem_gb=estimate_datasink_mem_gb(),
         )
         workflow.connect([(report, ds_report, [('out_report', 'in_file')])])
 
