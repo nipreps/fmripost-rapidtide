@@ -281,6 +281,22 @@ def test_single_subject_wf_combines_delays():
     assert desc.rstrip().endswith('### References')
 
 
+@pytest.mark.parametrize(
+    ('regressderivs', 'expected'),
+    [
+        (0, 'The delayed sLFO regressor was regressed out'),
+        (2, 'regressor, with its temporal derivatives up to order 2, was regressed out'),
+    ],
+)
+def test_describe_denoising(regressderivs, expected):
+    """The boilerplate mentions the regressor's derivatives only when they are used."""
+    from fmripost_rapidtide.workflows.rapidtide import describe_denoising
+
+    with mock_config():
+        config.workflow.regressderivs = regressderivs
+        assert expected in describe_denoising()
+
+
 def test_single_subject_wf_single_run_group():
     """A run with no other run to combine with keeps its own delay map."""
     from nipype.interfaces.base import isdefined
