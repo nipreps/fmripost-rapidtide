@@ -42,7 +42,7 @@ from packaging.version import Version
 
 from fmripost_rapidtide import config
 from fmripost_rapidtide.utils.processing import FC_INFLATION_SPACE
-from fmripost_rapidtide.utils.utils import _get_wf_name, list_to_str
+from fmripost_rapidtide.utils.utils import _get_wf_name, get_shm_jobs, list_to_str
 from fmripost_rapidtide.workflows.runs import (
     bold_filters,
     clean_datasinks,
@@ -814,6 +814,7 @@ def init_denoise_single_run_wf(*, run: RunSetup, fixed_delays: bool = False):
         RetroRegress(
             regressderivs=config.workflow.regressderivs or 0,
             nprocs=config.nipype.omp_nthreads,
+            shm_jobs=get_shm_jobs(),
             norefinedelay=fixed_delays,
         ),
         name='denoise_bold',

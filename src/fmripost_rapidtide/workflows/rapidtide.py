@@ -26,7 +26,7 @@ from nipype.interfaces import utility as niu
 from nipype.pipeline import engine as pe
 
 from fmripost_rapidtide import config
-from fmripost_rapidtide.utils.utils import _get_wf_name, load_json
+from fmripost_rapidtide.utils.utils import _get_wf_name, get_shm_jobs, load_json
 
 
 def init_rapidtide_fit_wf(
@@ -187,6 +187,7 @@ def init_rapidtide_fit_wf(
             lagminthresh=config.workflow.lagminthresh,
             maxpasses=config.workflow.maxpasses,
             nprocs=config.nipype.omp_nthreads,
+            shm_jobs=get_shm_jobs(),
             numnull=config.workflow.numnull,
             numskip=config.workflow.numskip,
             outputlevel=config.workflow.outputlevel,
@@ -491,6 +492,7 @@ Identification and removal of traveling wave artifacts was performed using rapid
     retro_regress = pe.Node(
         RetroRegress(
             nprocs=config.nipype.omp_nthreads,
+            shm_jobs=get_shm_jobs(),
             regressderivs=config.workflow.regressderivs,
         ),
         name='retro_regress',
@@ -614,6 +616,7 @@ def init_rapidtide_confounds_wf(
     retrolagtcs = pe.Node(
         RetroLagTCS(
             nprocs=config.nipype.omp_nthreads,
+            shm_jobs=get_shm_jobs(),
         ),
         name='retrolagtcs',
         mem_gb=mem_gb['filesize'] * 6,
