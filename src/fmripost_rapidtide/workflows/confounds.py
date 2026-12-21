@@ -234,8 +234,8 @@ def init_carpetplot_wf(
     """Build a workflow to generate *carpet* plots.
 
     Resamples the MNI parcellation
-    (ad-hoc parcellation derived from the Harvard-Oxford template and others)
-    to MNI152NLin6Asym, onto the grid of the BOLD series.
+    (ad-hoc parcellation derived from the Harvard-Oxford template and others),
+    whose labels are aligned to MNI152NLin6Asym, onto the grid of the BOLD series.
 
     Parameters
     ----------
@@ -266,8 +266,8 @@ def init_carpetplot_wf(
     out_carpetplot
         Path of the generated SVG file
     """
-    from fmripost.interfaces.nipost import NiPostResampleImage
     from fmripost.interfaces.confounds import FMRISummary
+    from fmripost.interfaces.nipost import NiPostResampleImage
     from nipype.interfaces import utility as niu
     from nipype.pipeline import engine as pe
     from niworkflows.engine.workflows import LiterateWorkflow as Workflow
@@ -320,7 +320,9 @@ def init_carpetplot_wf(
 
     parcels = pe.Node(niu.Function(function=_carpet_parcellation), name='parcels')
 
-    # Warp the segmentation into MNI152NLin6Asym, onto the grid of the BOLD series.
+    # Resample the segmentation onto the grid of the BOLD series, without a transform:
+    # TemplateFlow distributes it with MNI152NLin2009cAsym, but its Harvard-Oxford labels
+    # were copied from MNI152NLin6Asym by world coordinates, not registered.
     # Nearest-neighbor interpolation keeps the labels (0-255) intact.
     resample_parc = pe.Node(
         NiPostResampleImage(
@@ -333,17 +335,6 @@ def init_carpetplot_wf(
                     extension=['.nii', '.nii.gz'],
                 )
             ),
-            transforms=[
-                str(
-                    get_template(
-                        template='MNI152NLin6Asym',
-                        mode='image',
-                        suffix='xfm',
-                        extension='.h5',
-                        **{'from': 'MNI152NLin2009cAsym'},
-                    ),
-                ),
-            ],
             order=0,
             output_dtype='uint8',
         ),
