@@ -47,3 +47,10 @@ def list_to_str(items):
         return ' and '.join(items)
 
     return f'{", ".join(items[:-1])}, and {items[-1]}'
+
+
+def get_shm_jobs():
+    """Count the rapidtide jobs that may run, and share the shared memory, at once."""
+    from fmripost_rapidtide import config
+
+    return max(1, int(config.nipype.nprocs // (config.nipype.omp_nthreads or 1)))
