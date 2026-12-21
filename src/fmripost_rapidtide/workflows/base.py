@@ -277,7 +277,6 @@ Functional data postprocessing
             parse_delay_space,
             plan_delay_groups,
         )
-        from fmripost_rapidtide.workflows.delays import describe_delay_combination
 
         space, spec = parse_delay_space(config.workflow.delay_space or DEFAULT_DELAY_SPACE)
         for group in plan_delay_groups(runs, space, spec):
@@ -290,13 +289,6 @@ Functional data postprocessing
 
             groups.append(group)
             combined.update(run.bold_file for run in group.runs)
-
-        if groups:
-            workflow.__postdesc__ = (workflow.__postdesc__ or '') + describe_delay_combination(
-                method,
-                space,
-                spec,
-            )
 
     fits = {}
     for run in runs:
@@ -787,13 +779,17 @@ def init_denoise_single_run_wf(*, run: RunSetup, fixed_delays: bool = False):
         init_denoising_confounds_wf,
     )
     from fmripost_rapidtide.workflows.outputs import init_rapidtide_map_reporting_wf
-    from fmripost_rapidtide.workflows.rapidtide import _passband, init_rapidtide_confounds_wf
+    from fmripost_rapidtide.workflows.rapidtide import (
+        _passband,
+        describe_denoising,
+        init_rapidtide_confounds_wf,
+    )
 
     run_inputs = run.run_inputs
     mem_gb = run.mem_gb
 
     workflow = Workflow(name=_get_wf_name(run.name_source, 'rapidtide_denoise'))
-    workflow.__postdesc__ = ''
+    workflow.__postdesc__ = describe_denoising()
 
     inputnode = pe.Node(
         niu.IdentityInterface(

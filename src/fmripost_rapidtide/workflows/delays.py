@@ -67,6 +67,8 @@ def init_combine_delays_wf(*, group, space: str, spec: dict, method: str, name: 
 
     n_runs = len(group.runs)
     workflow = Workflow(name=name)
+    # Placed between the descriptions of the fits and of the denoising
+    workflow.__desc__ = describe_delay_combination(method, space, spec)
 
     inputs = [f'{field}_{i}' for i in range(n_runs) for field in ('delay_map', 'valid_mask')]
     inputnode = pe.Node(niu.IdentityInterface(fields=inputs), name='inputnode')
@@ -316,6 +318,6 @@ with linear interpolation, and the maps were {combination}
 The combined delay map was resampled back to the BOLD reference of each run,
 where it replaced the run's own delays in the voxels it covered,
 and *rapidtide* was run again with the delays fixed to it, to estimate the sLFO regressor.
-The run's BOLD series was denoised with this regressor, shifted by the combined delays,
-without *retroregress*'s refinement of the delays.
+The runs were denoised with this regressor and the combined delays,
+without refining the delays of each run further.
 """

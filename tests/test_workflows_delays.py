@@ -266,7 +266,35 @@ def test_single_subject_wf_combines_delays():
         [denoise] = _nodes(wf, f'rapidtide_denoise_task_rest_{run}_', '.denoise_bold')
         assert denoise.inputs.norefinedelay is True
 
-    assert 'combined' in wf.__postdesc__
+    # The boilerplate describes the steps once each, in order, before its closing sections
+    desc = wf.visit_desc()
+    steps = (
+        'The significance threshold of the correlations was estimated',
+        'The delay maps of the runs were then combined.',
+        'The delayed sLFO regressor was regressed out',
+        '### Copyright Waiver',
+        '### References',
+    )
+    assert [desc.count(step) for step in steps] == [1] * len(steps)
+    positions = [desc.index(step) for step in steps]
+    assert positions == sorted(positions)
+    assert desc.rstrip().endswith('### References')
+
+
+@pytest.mark.parametrize(
+    ('regressderivs', 'expected'),
+    [
+        (0, 'The delayed sLFO regressor was regressed out'),
+        (2, 'regressor, with its temporal derivatives up to order 2, was regressed out'),
+    ],
+)
+def test_describe_denoising(regressderivs, expected):
+    """The boilerplate mentions the regressor's derivatives only when they are used."""
+    from fmripost_rapidtide.workflows.rapidtide import describe_denoising
+
+    with mock_config():
+        config.workflow.regressderivs = regressderivs
+        assert expected in describe_denoising()
 
 
 def test_single_subject_wf_single_run_group():
