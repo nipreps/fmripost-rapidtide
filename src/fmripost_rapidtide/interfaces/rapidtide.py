@@ -1,18 +1,100 @@
 """Interfaces to run rapidtide."""
 
+import math
 import os
+import shutil
 
+import nibabel as nb
+import numpy as np
+from nipype import logging
 from nipype.interfaces.base import (
     CommandLine,
     CommandLineInputSpec,
     DynamicTraitedSpec,
     File,
     TraitedSpec,
+    isdefined,
     traits,
 )
 
+LOGGER = logging.getLogger('nipype.interface')
 
-class _RapidtideInputSpec(CommandLineInputSpec):
+# Where Linux keeps shared memory. Docker limits it to 64 MB unless told otherwise.
+SHM_DIR = '/dev/shm'  # noqa: S108
+# What a shell, or Python, reports for a command killed by a bus error (signal 7 on Linux)
+BUS_ERROR_CODES = (128 + 7, -7)
+
+
+def _count_voxels(in_file, mask_file=None):
+    """Count an image's voxels, or those in a mask if there is one."""
+    if mask_file and os.path.isfile(mask_file):
+        return int(np.count_nonzero(np.asanyarray(nb.load(mask_file).dataobj) > 0))
+
+    return math.prod(nb.load(in_file).shape[:3])
+
+
+class _SharedMemoryInputSpec(CommandLineInputSpec):
+    shm_jobs = traits.Range(
+        low=1,
+        value=1,
+        usedefault=True,
+        nohash=True,
+        desc='Number of jobs that may use shared memory at the same time',
+    )
+
+
+class _SharedMemoryCommand(CommandLine):
+    """Run a rapidtide command without shared memory when there is too little of it.
+
+    With more than one process, rapidtide's commands keep their large arrays in shared
+    memory, and are killed by a bus error (or hang, if only a worker process is killed)
+    when it runs out.
+    """
+
+    def _shm_needed(self):
+        """Estimate the bytes of shared memory the command needs."""
+        raise NotImplementedError
+
+    def _avoid_shm(self):
+        """Change the command so that it doesn't use shared memory."""
+        raise NotImplementedError
+
+    def _check_shm(self):
+        if self.inputs.nprocs == 1 or not os.path.isdir(SHM_DIR):
+            return
+
+        # Jobs fill their arrays gradually, so what is free now may be spoken for
+        usage = shutil.disk_usage(SHM_DIR)
+        available = min(usage.free, usage.total // self.inputs.shm_jobs)
+        needed = self._shm_needed()
+        if needed <= available:
+            return
+
+        LOGGER.warning(
+            '%s needs about %.1f GB of shared memory, but only %.1f GB is available to it, '
+            'so it will run without shared memory. '
+            'To give a Docker container more, use "docker run --shm-size".',
+            self._cmd.split()[0],
+            needed / 1024**3,
+            available / 1024**3,
+        )
+        self._avoid_shm()
+
+    def _run_interface(self, runtime, correct_return_codes=(0,)):
+        self._check_shm()
+        runtime = super()._run_interface(runtime, correct_return_codes)
+        # Nipype would report the first missing output instead
+        if runtime.returncode in BUS_ERROR_CODES:
+            raise RuntimeError(
+                f'{self._cmd.split()[0]} was killed by a bus error, '
+                'which usually means that it ran out of shared memory. '
+                'To give a Docker container more, use "docker run --shm-size".'
+            )
+
+        return runtime
+
+
+class _RapidtideInputSpec(_SharedMemoryInputSpec):
     in_file = File(
         exists=True,
         argstr='%s',
@@ -369,12 +451,44 @@ class _RapidtideOutputSpec(TraitedSpec):
     runoptions = File(exists=True, desc='Run options json (XXX_desc-runoptions_info.json)')
 
 
-class Rapidtide(CommandLine):
+class Rapidtide(_SharedMemoryCommand):
     """Run the rapidtide command-line interface."""
 
     _cmd = 'rapidtide --noprogressbar --spcalculation --nodenoise'
     input_spec = _RapidtideInputSpec
     output_spec = _RapidtideOutputSpec
+
+    def _shm_needed(self):
+        shape = nb.load(self.inputs.in_file).shape
+        n_voxels = math.prod(shape[:3])
+        brainmask = self.inputs.brainmask if isdefined(self.inputs.brainmask) else None
+        n_valid = _count_voxels(self.inputs.in_file, brainmask)
+        n_vols = shape[3]
+        if isdefined(self.inputs.datatstep):
+            tr = self.inputs.datatstep
+        else:
+            tr = nb.load(self.inputs.in_file).header.get_zooms()[3]
+
+        searchrange = self.inputs.searchrange
+        if not isdefined(searchrange):
+            searchrange = (-30, 30)  # rapidtide's default
+
+        n_pad = max(abs(lag) for lag in searchrange) / tr
+        if isdefined(self.inputs.padseconds):
+            n_pad += self.inputs.padseconds / tr
+        else:
+            n_pad += 30 / tr  # rapidtide's default
+
+        # Correlations are computed at 0.5 s or finer
+        n_lags = (searchrange[1] - searchrange[0]) * math.ceil(tr / 0.5) / tr + 2
+
+        # The data, the lagged regressors, and the two arrays (each also padded) used to
+        # refine the regressor; three arrays of correlations, and a few maps
+        per_voxel = 6 * n_vols + 4 * n_pad + 3 * n_lags + 7
+        return int(8 * (n_valid * per_voxel + n_voxels * n_lags))
+
+    def _avoid_shm(self):
+        self._cmd = f'{self._cmd} --nosharedmem'
 
     def _list_outputs(self):
         outputs = self._outputs().get()
@@ -413,7 +527,7 @@ class Rapidtide(CommandLine):
         return outputs
 
 
-class _RetroLagTCSInputSpec(CommandLineInputSpec):
+class _RetroLagTCSInputSpec(_SharedMemoryInputSpec):
     in_file = File(
         exists=True,
         argstr='%s',
@@ -498,12 +612,29 @@ class _RetroLagTCSOutputSpec(DynamicTraitedSpec):
     filter_json = File(exists=True, desc='Filter file json')
 
 
-class RetroLagTCS(CommandLine):
+class RetroLagTCS(_SharedMemoryCommand):
     """Run the retrolagtcs command-line interface."""
 
     _cmd = 'retrolagtcs'
     input_spec = _RetroLagTCSInputSpec
     output_spec = _RetroLagTCSOutputSpec
+    _single_process = False
+
+    def _shm_needed(self):
+        n_vols = nb.load(self.inputs.in_file).shape[3]
+        n_valid = _count_voxels(self.inputs.in_file, self.inputs.maskfile)
+        # The lagged regressors, and two maps per regressor
+        return 8 * n_valid * (n_vols + 2 * (self.inputs.regressderivs + 1))
+
+    def _avoid_shm(self):
+        # There is no option for this, but a single process doesn't use shared memory
+        self._single_process = True
+
+    def _format_arg(self, name, trait_spec, value):
+        if name == 'nprocs' and self._single_process:
+            value = 1
+
+        return super()._format_arg(name, trait_spec, value)
 
     def _list_outputs(self):
         outputs = self._outputs().get()
@@ -520,7 +651,7 @@ class RetroLagTCS(CommandLine):
         return outputs
 
 
-class _RetroRegressInputSpec(CommandLineInputSpec):
+class _RetroRegressInputSpec(_SharedMemoryInputSpec):
     in_file = File(
         exists=True,
         argstr='%s',
@@ -593,12 +724,34 @@ class _RetroRegressOutputSpec(TraitedSpec):
     noiseremoved_json = File(exists=True, desc='noiseremoved sidecar')
 
 
-class RetroRegress(CommandLine):
+class RetroRegress(_SharedMemoryCommand):
     """Run the retroregress CLI to denoise BOLD with existing rapidtide outputs."""
 
     _cmd = 'retroregress --noprogressbar'
     input_spec = _RetroRegressInputSpec
     output_spec = _RetroRegressOutputSpec
+    _single_process = False
+
+    def _shm_needed(self):
+        n_vols = nb.load(self.inputs.in_file).shape[3]
+        n_valid = _count_voxels(
+            self.inputs.in_file,
+            f'{self.inputs.datafileroot}_desc-processed_mask.nii.gz',
+        )
+        # The lagged regressors, removed signal and denoised data; three maps, and two
+        # per regressor (at least two regressors, to refine the delays)
+        n_maps = 3 + 2 * max(2, self.inputs.regressderivs + 1)
+        return 8 * n_valid * (3 * n_vols + n_maps)
+
+    def _avoid_shm(self):
+        # There is no option for this, but a single process doesn't use shared memory
+        self._single_process = True
+
+    def _format_arg(self, name, trait_spec, value):
+        if name == 'nprocs' and self._single_process:
+            value = 1
+
+        return super()._format_arg(name, trait_spec, value)
 
     def _list_outputs(self):
         outputs = self._outputs().get()

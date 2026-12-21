@@ -40,6 +40,38 @@ For detailed information of containerized execution of *NiPreps*, please visit t
 `Docker <https://www.nipreps.org/apps/docker/>`__
 or `Singularity <https://www.nipreps.org/apps/singularity/>`__ subsections.
 
+.. _shared-memory:
+
+Shared memory
+-------------
+When rapidtide uses more than one process, it keeps its large arrays in shared memory,
+so that every process can work on one copy of the data.
+Docker gives a container only 64 MB of shared memory, which is too little for almost any run.
+Use ``--shm-size`` to give it more ::
+
+  $ docker run --shm-size=8g ... nipreps/fmripost-rapidtide:main ...
+
+A run needs roughly::
+
+  85 bytes x voxels in the brain mask x volumes
+
+For example, a run with 200,000 voxels in its brain mask and 300 volumes needs about 5 GB.
+Runs processed at the same time share this memory, so multiply it by ``--nprocs`` divided by
+``--omp-nthreads``.
+Shared memory is part of the computer's memory and is only used as it is needed,
+so it is safe to allow too much, but the memory must be there.
+
+If there is too little, *fMRIPost-rapidtide* logs a warning and runs the rapidtide commands
+without shared memory.
+Removing the systemic signal (``retroregress``) is then slower,
+because it runs in a single process.
+The results are very similar, but not identical:
+without shared memory, rapidtide keeps the data in single rather than double precision,
+which can change the delays of a small number of voxels.
+Use the same settings for every run in a study.
+
+Singularity and Apptainer use the host's shared memory, which is usually large enough.
+
 
 Manually Prepared Environment (Python 3.10+)
 ============================================

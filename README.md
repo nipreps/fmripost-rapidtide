@@ -69,6 +69,17 @@ fmripost-rapidtide /data/bids /data/derivatives/fmripost-rapidtide participant \
 
 With Docker, mount the data folders into the container and pass the same arguments
 after the image name.
+Give the container more shared memory than Docker's default of 64 MB, which is too little
+for rapidtide to run at full speed:
+
+```console
+docker run --rm --shm-size=8g -v /data:/data nipreps/fmripost-rapidtide:main \
+    /data/bids /data/derivatives/fmripost-rapidtide participant \
+    --derivatives fmriprep=/data/derivatives/fmriprep
+```
+
+The [installation guide](https://fmripost-rapidtide.readthedocs.io/en/latest/installation.html#shared-memory)
+explains how much it needs.
 See the [usage notes](https://fmripost-rapidtide.readthedocs.io/en/latest/usage.html)
 for every option.
 
