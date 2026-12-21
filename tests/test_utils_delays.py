@@ -268,14 +268,42 @@ def test_delay_transforms_template(tmp_path):
     anat2std = run_inputs.anat2std['MNI152NLin6Asym']
     std2anat = run_inputs.std2anat['MNI152NLin6Asym']
     assert transforms.to_space == (*chain, anat2std)
+    assert transforms.to_space_inverse == (False, False, False)
     # The template-to-anatomical transform, not the inverse of the forward warp
     assert transforms.from_space == (std2anat, *reversed(chain))
     assert transforms.from_space_inverse == (False, True, True)
     assert delay_group_key(run_inputs, 'MNI152NLin6Asym', {'res': '2'}) == 'sub-01'
 
-    missing = dataclasses.replace(run_inputs, std2anat={})
-    with pytest.raises(ValueError, match='no transform from that template'):
-        delay_transforms(missing, 'MNI152NLin6Asym', {'res': '2'})
+    for missing in (
+        dataclasses.replace(run_inputs, std2anat={}),
+        dataclasses.replace(run_inputs, anat2std={}),
+    ):
+        with pytest.raises(ValueError, match='in MNI152NLin6Asym: missing transform chain'):
+            delay_transforms(missing, 'MNI152NLin6Asym', {'res': '2'})
+
+
+def test_delay_transforms_template_chain(tmp_path):
+    """A template reached only through a chain of transforms, and back."""
+    run_inputs = _run_inputs(tmp_path, level='run')
+    to_std = str(tmp_path / 'sub-01_from-T1w_to-MNI152NLin2009cAsym_mode-image_xfm.h5')
+    from_std = str(tmp_path / 'sub-01_from-MNI152NLin2009cAsym_to-T1w_mode-image_xfm.h5')
+    # A linear transform between templates, which may be inverted
+    std2custom = str(tmp_path / 'from-MNI152NLin2009cAsym_to-MNI152Lin_mode-image_xfm.txt')
+    run_inputs = dataclasses.replace(run_inputs, anat_xfms=(to_std, from_std, std2custom))
+    [coreg] = run_inputs.coreg_chain
+
+    transforms = delay_transforms(run_inputs, 'MNI152Lin')
+    assert transforms.to_space == (coreg, to_std, std2custom)
+    assert transforms.to_space_inverse == (False, False, False)
+    # fMRIPrep's transform from the template, not the inverse of its nonlinear warp
+    assert transforms.from_space == (std2custom, from_std, coreg)
+    assert transforms.from_space_inverse == (True, False, True)
+
+    # In the anatomical reference, nothing beyond the coregistration
+    transforms = delay_transforms(run_inputs, 'T1w')
+    assert transforms.to_space == (coreg,)
+    assert transforms.from_space == (coreg,)
+    assert transforms.from_space_inverse == (True,)
 
 
 @dataclasses.dataclass(frozen=True)

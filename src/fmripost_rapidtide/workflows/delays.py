@@ -124,6 +124,9 @@ def init_combine_delays_wf(*, group, space: str, spec: dict, method: str, name: 
                 name=f'{image.removeprefix("out_")}_to_space_{i_run}',
                 mem_gb=run.mem_gb['filesize'],
             )
+            if transforms.to_space_inverse:
+                to_space.inputs.inverse = list(transforms.to_space_inverse)
+
             workflow.connect([
                 (mask_delay, to_space, [(image, 'in_file')]),
                 (delay_ref, to_space, [(ref_output, 'target_ref')]),
