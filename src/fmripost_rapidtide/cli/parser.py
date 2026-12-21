@@ -529,7 +529,9 @@ def _build_parser(**kwargs):
             '``T1w``/``anat``, ``session`` and ``subject`` name the BOLD references '
             'fMRIPrep shares across runs with --bold-coreg-level session or subject. '
             'Without a resolution, maps are combined at the resolution of the BOLD series. '
-            'The default is ``anat``.'
+            "A template is reached through fMRIPrep's anatomical transforms, and "
+            "TemplateFlow's template-to-template transforms when fMRIPrep's alone don't "
+            'reach it, in each direction. The default is ``anat``.'
         ),
     )
 

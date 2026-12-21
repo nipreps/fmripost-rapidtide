@@ -160,6 +160,8 @@ class DelayTransforms:
     from_space: tuple[str, ...]
     #: Whether to invert each transform of ``from_space``
     from_space_inverse: tuple[bool, ...]
+    #: Whether to invert each transform of ``to_space`` (none, when empty)
+    to_space_inverse: tuple[bool, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -206,14 +208,23 @@ def _chain_level(coreg_chain) -> str | None:
 def delay_transforms(run_inputs, space: str, spec: dict | None = None) -> DelayTransforms:
     """Return the transforms between a run's BOLD reference and a delay space.
 
+    The anatomical reference and templates are reached from where the run's
+    coregistration ends through a chain of fMRIPrep's anatomical transforms, and
+    TemplateFlow's template-to-template transforms when fMRIPrep's alone don't reach
+    the template (see :func:`fmripost.utils.planning.find_anat_chain`). The chain back
+    is searched on its own, so fMRIPrep's transforms from a template are used where it
+    wrote them, rather than inverting nonlinear transforms.
+
     Raises
     ------
     ValueError
         If fMRIPrep did not write what the delay space needs for this run, e.g. a
-        session BOLD reference when it coregistered the run on its own.
+        session BOLD reference when it coregistered the run on its own, or no chain of
+        transforms reaches the delay space.
 
     """
     from fmripost.utils.collect import template_key
+    from fmripost.utils.planning import find_anat_chain
 
     name = Path(run_inputs.bold_file).name
     chain = tuple(run_inputs.coreg_chain or ())
@@ -237,29 +248,50 @@ def delay_transforms(run_inputs, space: str, spec: dict | None = None) -> DelayT
             from_space_inverse=(True,),
         )
 
-    if kind == 'anat':
-        return DelayTransforms(
-            to_space=chain,
-            from_space=tuple(reversed(chain)),
-            from_space_inverse=(True,) * len(chain),
-        )
+    # The space the chain reaches, named as fMRIPost's planner names it
+    if kind == 'template':
+        target = template_key(space, dict(spec or {}))
+    else:
+        target = 'T1w' if space == 'T1w' else run_inputs.anat_ref
 
-    key = template_key(space, spec)
-    anat2std = run_inputs.anat2std.get(key)
-    std2anat = run_inputs.std2anat.get(key)
-    if not anat2std or not std2anat:
-        found = (('to', anat2std), ('from', std2anat))
-        missing = ' and '.join(direction for direction, xfm in found if not xfm)
+    try:
+        if target is None:
+            raise ValueError('fMRIPrep wrote no anatomical reference')
+
+        forward, forward_inverse = find_anat_chain(run_inputs, target)
+        backward, backward_inverse = _chain_back(run_inputs, target)
+    except (ValueError, FileNotFoundError) as err:
         raise ValueError(
-            f'Cannot combine the delay map of {name} in {key}: '
-            f'fMRIPrep wrote no transform {missing} that template.'
-        )
+            f'Cannot combine the delay map of {name} in {target or space}: '
+            f'missing transform chain ({err}).'
+        ) from err
 
     return DelayTransforms(
-        to_space=(*chain, anat2std),
-        from_space=(std2anat, *reversed(chain)),
-        from_space_inverse=(False,) + (True,) * len(chain),
+        to_space=(*chain, *forward),
+        to_space_inverse=(False,) * len(chain) + forward_inverse,
+        from_space=(*backward, *reversed(chain)),
+        from_space_inverse=backward_inverse + (True,) * len(chain),
     )
+
+
+def _chain_back(run_inputs, source: str) -> tuple[tuple[str, ...], tuple[bool, ...]]:
+    """Find the transforms from ``source`` to where the run's coregistration ends.
+
+    Inputs without fMRIPrep's anatomical transforms (``anat_xfms``), such as those
+    built by hand, use the direct template-to-anatomical transform in ``std2anat``.
+    """
+    from fmripost.utils.planning import find_anat_chain
+
+    if run_inputs.anat_xfms:
+        return find_anat_chain(run_inputs, run_inputs.coreg_target, source=source)
+
+    if source in run_inputs.std2anat:
+        return (run_inputs.std2anat[source],), (False,)
+
+    if source in ('anat', 'T1w', 'T2w'):
+        return (), ()
+
+    raise ValueError(f'no transform from {source} to the anatomical reference')
 
 
 def delay_group_key(run_inputs, space: str, spec: dict | None = None) -> str:

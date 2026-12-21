@@ -76,7 +76,11 @@ The delay space decides which runs are combined:
     anatomical reference are combined separately.
 Templates (e.g., ``MNI152NLin6Asym:res-2``)
     All runs of the subject are combined.
-    *fMRIPrep*'s transforms to and from the template are needed.
+    The maps are resampled to the template through a chain of *fMRIPrep*'s anatomical
+    transforms, and TemplateFlow's template-to-template transforms when *fMRIPrep*'s alone
+    don't reach it, as for ``--output-spaces``.
+    The chain back to each run is searched on its own, so *fMRIPrep*'s transforms from the
+    template are used where it wrote them, rather than inverting nonlinear transforms.
 
 A run that shares the delay space with no other run is denoised with its own delay map,
 with a warning (an error with ``--error-on-warnings``).

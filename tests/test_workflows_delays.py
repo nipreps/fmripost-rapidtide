@@ -309,3 +309,53 @@ def test_delay_similarity_report(tmp_path):
     interface = DelaySimilarityRPT(delay_maps=delays, weights=weights, run_labels=labels[:2])
     with pytest.raises(ValueError, match='one run label'):
         interface.run(cwd=str(tmp_path))
+
+
+def test_combine_delays_wf_inverse(tmp_path):
+    """Each direction of a chain resamples with its own transforms and inverse flags."""
+    from fmripost_rapidtide.workflows.delays import init_combine_delays_wf
+
+    xfms = []
+    for name in ('coreg.txt', 'to_std.h5', 'from_std.h5', 'std2tpl.txt'):
+        (tmp_path / name).write_text('')
+        xfms.append(str(tmp_path / name))
+
+    coreg, to_std, from_std, std2tpl = xfms
+    transforms = DelayTransforms(
+        to_space=(coreg, to_std, std2tpl),
+        to_space_inverse=(False, False, False),
+        from_space=(std2tpl, from_std, coreg),
+        from_space_inverse=(True, False, True),
+    )
+    reference = _save(np.zeros((2, 2, 2)), tmp_path / 'reference.nii.gz')
+    runs = tuple(
+        _Run(
+            bold_file=f'/data/sub-01/func/sub-01_task-rest_run-{i}_bold.nii.gz',
+            name_source=f'/data/sub-01/func/sub-01_task-rest_run-{i}_bold.nii.gz',
+            mem_gb={'filesize': 0.1},
+        )
+        for i in range(2)
+    )
+    group = DelayGroup(
+        key='sub-01',
+        runs=runs,
+        transforms=(transforms, transforms),
+        grid=TargetGrid(fixed_image=reference),
+        moving_image=reference,
+    )
+
+    with mock_config():
+        wf = init_combine_delays_wf(
+            group=group,
+            space='MNI152Lin',
+            spec={},
+            method='mean',
+            name='combine_delays_wf',
+        )
+
+    to_space = wf.get_node('file_to_space_0')
+    assert to_space.inputs.transforms == [coreg, to_std, std2tpl]
+    assert to_space.inputs.inverse == [False, False, False]
+    back = wf.get_node('combined_weight_to_run_1')
+    assert back.inputs.transforms == [std2tpl, from_std, coreg]
+    assert back.inputs.inverse == [True, False, True]
