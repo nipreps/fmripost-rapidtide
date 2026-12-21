@@ -304,3 +304,27 @@ def test_surface_outputs(surface_plans, monkeypatch, resample_slfo):
         assert 'the lagged sLFO regressor' in desc
 
     assert denoise_wf.get_node('ds_denoised_bold_func').inputs.desc == 'denoised'
+
+
+@pytest.mark.parametrize('ignore', [[], ['goodvoxels']])
+def test_ignore_goodvoxels(templates, monkeypatch, ignore):
+    """--ignore goodvoxels reaches the plan of the output spaces."""
+    from fmripost.utils import planning
+
+    from fmripost_rapidtide.workflows.base import init_single_subject_wf
+
+    plan_run = planning.plan_run
+    ignored = []
+
+    def _plan_run(*args, **kwargs):
+        ignored.append(kwargs.get('ignore_goodvoxels', False))
+        return plan_run(*args, **kwargs)
+
+    monkeypatch.setattr(planning, 'plan_run', _plan_run)
+    with mock_config():
+        _set_output_spaces('func T1w')
+        monkeypatch.setattr(config.workflow, 'ignore', ignore)
+        init_single_subject_wf('01')
+
+    # The processing space and the FC inflation space are volumes
+    assert ignored == [False, bool(ignore), False]

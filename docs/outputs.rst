@@ -105,6 +105,8 @@ output space too; they are always written in the BOLD reference space.
 On surface spaces (``fsnative``, ``fsaverage:den-<density>``, ``fsLR:den-<density>``), the
 series are sampled, as *fMRIPrep* samples its own, from the series resampled to the anatomical
 reference, with *fMRIPrep*'s surfaces and their registration to the template.
+*fMRIPrep*'s good-voxels mask is used if it wrote one (with ``--project-goodvoxels``),
+unless ``--ignore goodvoxels`` is given; it is never computed.
 They are GIFTI files of each hemisphere, and the maps (sampled from the maps resampled linearly
 to the anatomical reference) shape GIFTI files::
 
