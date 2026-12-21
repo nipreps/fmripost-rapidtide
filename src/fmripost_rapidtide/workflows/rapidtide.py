@@ -22,6 +22,7 @@
 #
 """fMRIPost-rapidtide workflows to run Rapidtide."""
 
+from fmripost.workflows.runs import estimate_datasink_mem_gb
 from nipype.interfaces import utility as niu
 from nipype.pipeline import engine as pe
 
@@ -246,7 +247,7 @@ def init_rapidtide_fit_wf(
             suffix='boldmap',
         ),
         name='ds_delay_map',
-        run_without_submitting=True,
+        mem_gb=estimate_datasink_mem_gb(),
     )
     workflow.connect([
         (rapidtide, ds_delay_map, [
@@ -305,7 +306,7 @@ def init_rapidtide_fit_wf(
             suffix='boldmap',
         ),
         name='ds_strength_map',
-        run_without_submitting=True,
+        mem_gb=estimate_datasink_mem_gb(),
     )
     workflow.connect([
         (rapidtide, ds_strength_map, [
@@ -330,7 +331,7 @@ def init_rapidtide_fit_wf(
             extension='.tsv.gz',
         ),
         name='ds_oversampled',
-        run_without_submitting=True,
+        mem_gb=estimate_datasink_mem_gb(),
     )
     workflow.connect([
         (rapidtide, collect_oversampled, [
@@ -391,7 +392,7 @@ def init_rapidtide_fit_wf(
     ds_report_regressor = pe.Node(
         DerivativesDataSink(desc='regressor', suffix='bold'),
         name='ds_report_regressor',
-        run_without_submitting=True,
+        mem_gb=estimate_datasink_mem_gb(),
     )
     workflow.connect([
         (rapidtide, plot_regressor, [
@@ -411,6 +412,7 @@ def init_rapidtide_denoise_wf(
     bold_file: str,
     metadata: dict,
     mem_gb: dict,
+    bold_shape: tuple | None = None,
 ):
     """Build a workflow that runs `Rapidtide`_.
 
@@ -445,6 +447,8 @@ def init_rapidtide_denoise_wf(
         BOLD series used as name source for derivatives
     metadata : :obj:`dict`
         BIDS metadata for BOLD file
+    bold_shape : :obj:`tuple` or None
+        Shape of the BOLD series, to estimate the memory that writing one out needs
 
     Inputs
     ------
@@ -515,7 +519,7 @@ Identification and removal of traveling wave artifacts was performed using rapid
             suffix='bold',
         ),
         name='ds_denoised_bold',
-        run_without_submitting=True,
+        mem_gb=estimate_datasink_mem_gb(bold_shape),
     )
     workflow.connect([
         (retro_regress, ds_denoised_bold, [
@@ -532,6 +536,7 @@ def init_rapidtide_confounds_wf(
     bold_file: str,
     metadata: dict,
     mem_gb: dict,
+    bold_shape: tuple | None = None,
 ):
     """Generate rapidtide confounds from rapidtide derivatives.
 
@@ -553,6 +558,8 @@ def init_rapidtide_confounds_wf(
         BOLD series used as name source for derivatives
     metadata : :obj:`dict`
         BIDS metadata for BOLD file
+    bold_shape : :obj:`tuple` or None
+        Shape of the BOLD series, to estimate the memory that writing one out needs
 
     Inputs
     ------
@@ -643,7 +650,7 @@ def init_rapidtide_confounds_wf(
             suffix='bold',
         ),
         name='ds_voxelwise_regressor',
-        run_without_submitting=True,
+        mem_gb=estimate_datasink_mem_gb(bold_shape),
     )
     workflow.connect([
         (retrolagtcs, ds_voxelwise_regressor, [

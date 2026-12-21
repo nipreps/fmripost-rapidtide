@@ -37,6 +37,7 @@ from copy import deepcopy
 from pathlib import Path
 
 import yaml
+from fmripost.workflows.runs import estimate_datasink_mem_gb, output_shape
 from nipype.pipeline import engine as pe
 from packaging.version import Version
 
@@ -241,7 +242,7 @@ It is released under the [CC0]\
             datatype='figures',
         ),
         name='ds_report_summary',
-        run_without_submitting=True,
+        mem_gb=estimate_datasink_mem_gb(),
     )
     workflow.connect([(summary, ds_report_summary, [('out_report', 'in_file')])])
 
@@ -253,7 +254,7 @@ It is released under the [CC0]\
             datatype='figures',
         ),
         name='ds_report_about',
-        run_without_submitting=True,
+        mem_gb=estimate_datasink_mem_gb(),
     )
     workflow.connect([(about, ds_report_about, [('out_report', 'in_file')])])
 
@@ -764,6 +765,7 @@ def init_denoise_single_run_wf(*, run: RunSetup, fixed_delays: bool = False):
     valid_mask
     runoptions
     """
+    import nibabel as nb
     from fmripost.workflows.maps import init_map_to_spaces_wf
     from fmripost.workflows.resampling import get_target_grid
     from fmripost.workflows.surfaces import init_bold_cifti_wf, init_bold_surface_wf
@@ -873,7 +875,7 @@ def init_denoise_single_run_wf(*, run: RunSetup, fixed_delays: bool = False):
     ds_confounds = pe.Node(
         DerivativesDataSink(desc='confounds', suffix='timeseries', extension='.tsv'),
         name='ds_confounds',
-        run_without_submitting=True,
+        mem_gb=estimate_datasink_mem_gb(),
     )
     workflow.connect([
         (inputnode, collect_timeseries, [('timeseries', 'fit_timeseries')]),
@@ -895,6 +897,7 @@ def init_denoise_single_run_wf(*, run: RunSetup, fixed_delays: bool = False):
         bold_file=run.name_source,
         metadata={},
         mem_gb=mem_gb,
+        bold_shape=(*nb.load(run_inputs.boldrefs['run']).shape[:3], run.n_volumes),
     )
     workflow.connect([
         (inputnode, rapidtide_confounds_wf, [
@@ -940,22 +943,26 @@ def init_denoise_single_run_wf(*, run: RunSetup, fixed_delays: bool = False):
 
         return warp_wf
 
-    def _sink(space_plan, name, **entities):
-        """A datasink for an output space: one per hemisphere of a surface space."""
+    def _sink(space_plan, name, n_volumes=1, **entities):
+        """A datasink for an output space: one per hemisphere of a surface space.
+
+        ``n_volumes`` is that of a series, to estimate the memory writing it out needs.
+        """
         kind = series_kind(space_plan)
+        mem_gb = estimate_datasink_mem_gb(output_shape(space_plan, run_inputs, n_volumes))
         if kind == 'volume':
             # GIFTI and CIFTI files keep their extensions
             entities['compress'] = True
 
         interface = DerivativesDataSink(**entities, **space_plan.entities)
         if kind != 'surface':
-            return pe.Node(interface, name=name, run_without_submitting=True)
+            return pe.Node(interface, name=name, mem_gb=mem_gb)
 
         sink = pe.MapNode(
             interface,
             iterfield=['in_file', 'hemi'],
             name=name,
-            run_without_submitting=True,
+            mem_gb=mem_gb,
         )
         sink.inputs.hemi = ['L', 'R']
         return sink
@@ -996,6 +1003,7 @@ def init_denoise_single_run_wf(*, run: RunSetup, fixed_delays: bool = False):
                 ds_denoised_bold = _sink(
                     space_plan,
                     f'ds_denoised_bold_{slug}',
+                    n_volumes=run.n_volumes,
                     desc='denoised',
                     suffix='bold',
                 )
@@ -1039,6 +1047,7 @@ def init_denoise_single_run_wf(*, run: RunSetup, fixed_delays: bool = False):
             sink = _sink(
                 space_plan,
                 f'{name}_{slug}',
+                n_volumes=run.n_volumes,
                 suffix='bold',
                 **series_entities[bold_type],
             )

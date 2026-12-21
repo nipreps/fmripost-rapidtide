@@ -59,11 +59,11 @@ def init_denoising_confounds_wf(
     mask
         Brain mask in MNI152NLin6Asym, 2 mm.
     """
+    from fmripost.workflows.runs import estimate_datasink_mem_gb
     from nipype.interfaces import utility as niu
     from nipype.pipeline import engine as pe
     from niworkflows.engine.workflows import LiterateWorkflow as Workflow
 
-    from fmripost_rapidtide.config import DEFAULT_MEMORY_MIN_GB
     from fmripost_rapidtide.interfaces.bids import DerivativesDataSink
     from fmripost_rapidtide.interfaces.confounds import FCInflation
     from fmripost_rapidtide.interfaces.reportlets import FCInflationPlotRPT
@@ -136,8 +136,7 @@ def init_denoising_confounds_wf(
             extension='tsv',
         ),
         name='ds_confounds',
-        run_without_submitting=True,
-        mem_gb=DEFAULT_MEMORY_MIN_GB,
+        mem_gb=estimate_datasink_mem_gb(),
     )
     workflow.connect([(merge_fci, ds_confounds, [('merged_confounds', 'in_file')])])
 
@@ -151,8 +150,7 @@ def init_denoising_confounds_wf(
             extension='json',
         ),
         name='ds_metrics',
-        run_without_submitting=True,
-        mem_gb=DEFAULT_MEMORY_MIN_GB,
+        mem_gb=estimate_datasink_mem_gb(),
     )
     workflow.connect([(merge_fci, ds_metrics, [('merged_metrics', 'in_file')])])
 
@@ -172,7 +170,7 @@ def init_denoising_confounds_wf(
             extension='.svg',
         ),
         name='ds_report_fcinflation',
-        run_without_submitting=True,
+        mem_gb=estimate_datasink_mem_gb(),
     )
     workflow.connect([(plot_fcinflation, ds_report_fcinflation, [('out_report', 'in_file')])])
 
@@ -268,12 +266,12 @@ def init_carpetplot_wf(
     """
     from fmripost.interfaces.confounds import FMRISummary
     from fmripost.interfaces.nipost import NiPostResampleImage
+    from fmripost.workflows.runs import estimate_datasink_mem_gb
     from nipype.interfaces import utility as niu
     from nipype.pipeline import engine as pe
     from niworkflows.engine.workflows import LiterateWorkflow as Workflow
     from templateflow.api import get as get_template
 
-    from fmripost_rapidtide.config import DEFAULT_MEMORY_MIN_GB
     from fmripost_rapidtide.interfaces.bids import DerivativesDataSink
 
     inputnode = pe.Node(
@@ -314,8 +312,7 @@ def init_carpetplot_wf(
             dismiss_entities=('echo', 'den', 'res'),
         ),
         name='ds_report_bold_conf',
-        run_without_submitting=True,
-        mem_gb=DEFAULT_MEMORY_MIN_GB,
+        mem_gb=estimate_datasink_mem_gb(),
     )
 
     parcels = pe.Node(niu.Function(function=_carpet_parcellation), name='parcels')
