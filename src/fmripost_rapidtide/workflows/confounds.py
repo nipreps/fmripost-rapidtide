@@ -129,7 +129,7 @@ def init_denoising_confounds_wf(
     ds_confounds = pe.Node(
         DerivativesDataSink(
             source_file=bold_file,
-            dismiss_entities=('echo', 'den', 'res', 'space'),
+            dismiss_entities=('den', 'res', 'space'),
             datatype='func',
             desc='fcinflation',
             suffix='timeseries',
@@ -143,7 +143,7 @@ def init_denoising_confounds_wf(
     ds_metrics = pe.Node(
         DerivativesDataSink(
             source_file=bold_file,
-            dismiss_entities=('echo', 'den', 'res', 'space'),
+            dismiss_entities=('den', 'res', 'space'),
             datatype='func',
             desc='fcinflation',
             suffix='metrics',
@@ -309,7 +309,7 @@ def init_carpetplot_wf(
         DerivativesDataSink(
             datatype='figures',
             extension='svg',
-            dismiss_entities=('echo', 'den', 'res'),
+            dismiss_entities=('den', 'res'),
         ),
         name='ds_report_bold_conf',
         mem_gb=estimate_datasink_mem_gb(),
