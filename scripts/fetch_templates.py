@@ -33,8 +33,21 @@ def fetch_MNI6():
     tf.get(template, resolution=2, desc='brain', suffix='mask')
 
 
+def fetch_MNI2009():
+    """
+    Expected templates:
+
+    tpl-MNI152NLin2009cAsym/tpl-MNI152NLin2009cAsym_res-01_desc-carpet_dseg.nii.gz
+    """
+    template = 'MNI152NLin2009cAsym'
+
+    # The segmentation of the carpet plots
+    tf.get(template, resolution=1, atlas=None, desc='carpet', suffix='dseg')
+
+
 def fetch_all():
     fetch_MNI6()
+    fetch_MNI2009()
 
 
 if __name__ == '__main__':
