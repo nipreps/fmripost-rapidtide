@@ -153,3 +153,68 @@ def test_prepare_run_delay_space(monkeypatch, delay_space, expected):
             assert FC_INFLATION_SPACE in calls['references']
             assert (expected in calls['references']) == bool(combine and expected)
             assert 'MNI152NLin2009cAsym' not in templates or bool(combine and expected)
+
+
+def test_init_single_run_wf_echo_idx():
+    """With --echo-idx, the echo is processed on its own, and names its outputs."""
+    from fmripost_rapidtide import config
+    from fmripost_rapidtide.utils.docs import mock_config
+    from fmripost_rapidtide.workflows.base import (
+        init_denoise_single_run_wf,
+        init_fit_single_run_wf,
+        prepare_run,
+    )
+    from fmripost_rapidtide.workflows.runs import collect_bold_files
+
+    with mock_config():
+        # What fMRIPrep writes with --echo-idx 2, next to the outputs of the whole run
+        func_dir = config.execution.bids_dir / 'sub-01' / 'func'
+        for path in list(func_dir.iterdir()):
+            copy = path.with_name(path.name.replace('_task-rest_', '_task-rest_echo-2_'))
+            copy.write_bytes(path.read_bytes())
+
+        config.execution.bids_database_dir = None
+        config.execution._layout = None
+        config.execution.init()
+        config.execution.echo_idx = 2
+        try:
+            [bold_file] = collect_bold_files('01')
+            assert '_echo-2_' in bold_file
+            run = prepare_run(bold_file)
+            workflows = [init_fit_single_run_wf(run=run), init_denoise_single_run_wf(run=run)]
+            config.execution.echo_idx = 3
+            assert collect_bold_files('01') == []
+        finally:
+            config.execution.echo_idx = None
+
+    assert all('echo_2' in workflow.name for workflow in workflows)
+    sinks = [
+        workflow.get_node(name)
+        for workflow in workflows
+        for name in workflow.list_node_names()
+        if name.split('.')[-1].startswith('ds_')
+    ]
+    assert sinks
+    for sink in sinks:
+        assert '_echo-2_' in str(sink.inputs.source_file)
+        assert 'echo' not in (sink.inputs.dismiss_entities or ())
+
+
+@pytest.mark.parametrize(
+    ('session_label', 'echo_idx', 'expected'),
+    [
+        (['pre', 'post'], 2, 'session pre, post, task <all> and echo 2'),
+        (['pre'], None, 'session pre, task <all> and echo <all>'),
+        (None, 2, 'session <all>, task <all> and echo 2'),
+    ],
+)
+def test_no_bold_images(monkeypatch, session_label, echo_idx, expected):
+    """The error lists the sessions, task and echo that selected no BOLD series."""
+    from fmripost_rapidtide.workflows.base import init_single_subject_wf
+
+    with mock_config():
+        # The mock dataset has one run, without sessions or echoes
+        monkeypatch.setattr(config.execution, 'session_label', session_label)
+        monkeypatch.setattr(config.execution, 'echo_idx', echo_idx)
+        with pytest.raises(RuntimeError, match=f'No BOLD images found.*{expected}'):
+            init_single_subject_wf('01')

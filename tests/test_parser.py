@@ -413,3 +413,17 @@ def test_combine_delays_config(tmp_path, restore_config):
     _config_parse(tmp_path, '--combine-delays', 'pca', '--delay-space', 'subject')
     assert config.workflow.combine_delays == 'pca'
     assert config.workflow.delay_space == 'subject'
+
+
+def test_session_label(tmp_path):
+    """Sessions are given with or without their prefix."""
+    assert _parse(tmp_path).session_label is None
+    opts = _parse(tmp_path, '--session-label', 'ses-pre', 'post')
+    assert opts.session_label == ['pre', 'post']
+
+
+def test_echo_idx(tmp_path):
+    assert _parse(tmp_path).echo_idx is None
+    assert _parse(tmp_path, '--echo-idx', '2').echo_idx == 2
+    with pytest.raises(SystemExit):
+        _parse(tmp_path, '--echo-idx', '0')

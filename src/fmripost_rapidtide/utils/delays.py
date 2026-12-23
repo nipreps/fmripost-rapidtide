@@ -392,8 +392,9 @@ def plan_delay_groups(runs: Sequence, space: str, spec: dict | None = None) -> l
 def group_name_source(name_sources: Sequence[str]) -> str:
     """Return a name source for the outputs of a group of runs.
 
-    Only the subject and session entities are kept, and the session only if every
-    run has the same one.
+    Only the subject, session and echo entities are kept, and the session and echo only
+    if every run has the same one. Runs are only named with an echo when it is processed
+    on its own (``--echo-idx``).
 
     Examples
     --------
@@ -407,13 +408,20 @@ def group_name_source(name_sources: Sequence[str]) -> str:
     ...     '/data/sub-01/ses-2/func/sub-01_ses-2_task-rest_bold.nii.gz',
     ... ])
     '/data/sub-01/func/sub-01_bold.nii.gz'
+    >>> group_name_source([
+    ...     '/data/sub-01/func/sub-01_task-rest_echo-2_bold.nii.gz',
+    ...     '/data/sub-01/func/sub-01_task-nback_echo-2_bold.nii.gz',
+    ... ])
+    '/data/sub-01/func/sub-01_echo-2_bold.nii.gz'
 
     """
     entities = []
+    echoes = set()
     for name_source in name_sources:
         pairs = [part.split('-', 1) for part in Path(name_source).name.split('_') if '-' in part]
         parts = dict(pairs)
         entities.append((parts['sub'], parts.get('ses')))
+        echoes.add(parts.get('echo'))
 
     subjects = {subject for subject, _ in entities}
     if len(subjects) != 1:
@@ -422,6 +430,7 @@ def group_name_source(name_sources: Sequence[str]) -> str:
     subject = subjects.pop()
     sessions = {session for _, session in entities}
     session = sessions.pop() if len(sessions) == 1 else None
+    echo = echoes.pop() if len(echoes) == 1 else None
 
     root = Path(name_sources[0]).parent
     # .../sub-<label>[/ses-<label>]/func
@@ -432,6 +441,9 @@ def group_name_source(name_sources: Sequence[str]) -> str:
     if session:
         root = root / f'ses-{session}'
         prefix += f'_ses-{session}'
+
+    if echo:
+        prefix += f'_echo-{echo}'
 
     return str(root / 'func' / f'{prefix}_bold.nii.gz')
 
