@@ -203,6 +203,9 @@ def test_rapidtide_fit_stages(tmp_path, stage, fixdelay, delays, delay_desc, wri
     assert wf.get_node('ds_delay_map').inputs.desc == delay_desc
     assert (wf.get_node('ds_strength_map') is not None) == writes_strength
 
+    # Both fits of a run use the same masks, which are shown once
+    assert (wf.get_node('ds_report_masks') is not None) == (stage != 'combined')
+
     # The combined map reaches rapidtide only in the combined stage
     connected = {
         (source.name, dest.name)

@@ -10,6 +10,13 @@ sections:
   reportlets:
   - bids: {datatype: figures, desc: summary, suffix: bold}
   - bids: {datatype: figures, desc: validation, suffix: bold}
+  - bids: {datatype: figures, desc: masks, suffix: bold}
+    title: Brain and tissue masks
+    caption: The masks rapidtide was run with, overlaid on the BOLD reference. Delays are
+      estimated and the sLFO regressor is refined within the brain mask (red outline).
+      The initial regressor is the mean signal of the gray matter (blue).
+      The white matter (orange) and CSF (green) masks do not affect the delays.
+      The tissue masks should follow the anatomy, and lie almost entirely within the brain mask.
   - bids: {datatype: figures, desc: rapidtide, suffix: bold}
   - bids: {datatype: figures, desc: metrics, suffix: bold}
   - bids: {datatype: figures, desc: coreg, suffix: bold}

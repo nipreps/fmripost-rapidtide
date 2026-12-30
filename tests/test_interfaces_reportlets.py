@@ -91,3 +91,44 @@ def test_histogram(tmp_path):
         out_report=str(tmp_path / 'hist.svg'),
     ).run()
     assert (tmp_path / 'hist.svg').stat().st_size > 0
+
+
+def test_tissue_masks(tmp_path):
+    """The figure gives each mask's size, and the tissue voxels outside the brain mask."""
+    import nibabel as nb
+
+    from fmripost_rapidtide.interfaces.reportlets import TissueMasksRPT
+
+    shape = (20, 20, 20)
+    masks = {name: np.zeros(shape, dtype=np.uint8) for name in ('brainmask', 'gm', 'wm', 'csf')}
+    masks['brainmask'][4:16, 4:16, 4:16] = 1  # 1,728 voxels
+    masks['gm'][3:8, 4:16, 4:16] = 1  # 720 voxels, 144 of them outside the brain mask
+    masks['wm'][8:12, 4:16, 4:16] = 1  # 576 voxels
+    masks['csf'][12:14, 4:16, 4:16] = 1  # 288 voxels
+    # Some masks have a fourth dimension of one volume
+    masks['brainmask'] = masks['brainmask'][..., np.newaxis]
+    affine = np.diag([3, 3, 3, 1])
+    inputs = {}
+    for name, data in masks.items():
+        inputs[name] = str(tmp_path / f'{name}.nii.gz')
+        nb.Nifti1Image(data, affine).to_filename(inputs[name])
+
+    underlay = np.random.default_rng(0).normal(100, 10, shape).astype(np.float32)
+    nb.Nifti1Image(underlay, affine).to_filename(tmp_path / 'boldref.nii.gz')
+
+    result = TissueMasksRPT(
+        underlay=str(tmp_path / 'boldref.nii.gz'),
+        out_report=str(tmp_path / 'masks.svg'),
+        **inputs,
+    ).run()
+
+    assert result.outputs.out_report == str(tmp_path / 'masks.svg')
+    svg = (tmp_path / 'masks.svg').read_text()
+    for label in (
+        'Brain mask (1,728 voxels)',
+        'Gray matter (720 voxels)',
+        'White matter (576 voxels)',
+        'CSF (288 voxels)',
+        'Tissue voxels outside the brain mask: 144',
+    ):
+        assert label in svg

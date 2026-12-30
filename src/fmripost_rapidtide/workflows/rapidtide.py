@@ -104,7 +104,7 @@ def init_rapidtide_fit_wf(
     from fmripost_rapidtide.interfaces.confounds import RapidtideOversampled
     from fmripost_rapidtide.interfaces.nilearn import SplitDseg
     from fmripost_rapidtide.interfaces.rapidtide import Rapidtide
-    from fmripost_rapidtide.interfaces.reportlets import RegressorPlotRPT
+    from fmripost_rapidtide.interfaces.reportlets import RegressorPlotRPT, TissueMasksRPT
     from fmripost_rapidtide.workflows.outputs import init_rapidtide_map_reporting_wf
 
     if stage not in ('single', 'initial', 'combined'):
@@ -226,6 +226,27 @@ def init_rapidtide_fit_wf(
             ('runoptions', 'runoptions'),
         ]),
     ])  # fmt:skip
+
+    if stage != 'combined':
+        # The fit with the combined delay map uses the same masks as the first fit
+        plot_masks = pe.Node(TissueMasksRPT(), name='plot_masks', mem_gb=0.1)
+        ds_report_masks = pe.Node(
+            DerivativesDataSink(desc='masks', suffix='bold'),
+            name='ds_report_masks',
+            mem_gb=estimate_datasink_mem_gb(),
+        )
+        workflow.connect([
+            (inputnode, plot_masks, [
+                ('boldref', 'underlay'),
+                ('bold_mask', 'brainmask'),
+            ]),
+            (split_tissues, plot_masks, [
+                ('gm', 'gm'),
+                ('wm', 'wm'),
+                ('csf', 'csf'),
+            ]),
+            (plot_masks, ds_report_masks, [('out_report', 'in_file')]),
+        ])  # fmt:skip
 
     combine_prefix = pe.Node(
         niu.Function(function=_combine_prefix),
