@@ -582,6 +582,8 @@ class StatisticalMapRPT(SimpleInterface):
             display = plotting.plot_stat_map(
                 overlay_img,
                 bg_img=underlay_img,
+                # The default interpolation spreads small values around the mask
+                resampling_interpolation='nearest',
                 **plot_params,
             )
 
