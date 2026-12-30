@@ -506,14 +506,15 @@ def _build_parser(**kwargs):
         '--combine-delays',
         dest='combine_delays',
         action='store',
-        choices=['mean', 'pca'],
+        choices=['mean', 'weighted-mean', 'pca'],
         default=None,
         help=(
             'Combine the delay maps of the runs, then fit rapidtide again on each run with '
             'its delays fixed to the combined map, and denoise the run with it. '
             "Each run's delay map is resampled to the space given by --delay-space, where "
-            "the maps are averaged ('mean') or fit with the first component of an "
-            "uncentered principal component analysis ('pca'). The combined map is "
+            "the maps are averaged ('mean'), averaged with each run weighted, in each voxel, "
+            "by the squared correlation of its fit ('weighted-mean'), or fit with the first "
+            "component of an uncentered principal component analysis ('pca'). The combined map is "
             "resampled back to each run's BOLD reference. Runs are combined when they "
             'share the delay space: the session or subject BOLD reference, the '
             'anatomical reference, or (for templates) the subject.'

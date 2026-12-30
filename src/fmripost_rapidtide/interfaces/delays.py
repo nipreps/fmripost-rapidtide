@@ -104,7 +104,20 @@ class _CombineDelayMapsInputSpec(BaseInterfaceInputSpec):
         mandatory=True,
         desc='Masks of the delay maps, resampled as the maps',
     )
-    method = traits.Enum('mean', 'pca', mandatory=True, desc='How to combine the maps')
+    method = traits.Enum(
+        'mean',
+        'weighted-mean',
+        'pca',
+        mandatory=True,
+        desc='How to combine the maps',
+    )
+    strengths = InputMultiObject(
+        File(exists=True),
+        desc=(
+            "Masked maps of the runs' maximum correlations, resampled as the delay maps "
+            '(needed by weighted-mean)'
+        ),
+    )
     min_runs = traits.Int(desc='Runs a voxel must be valid in (default: half of the runs)')
 
 
@@ -125,11 +138,16 @@ class CombineDelayMaps(SimpleInterface):
         from fmripost_rapidtide.utils.delays import combine_delay_maps
 
         reference, delay_maps, weights = _load_runs(self.inputs.delay_maps, self.inputs.weights)
+        strengths = None
+        if isdefined(self.inputs.strengths):
+            _, strengths, _ = _load_runs(self.inputs.strengths, self.inputs.weights)
+
         combined, mask, metadata = combine_delay_maps(
             delay_maps,
             weights,
             self.inputs.method,
             min_runs=self.inputs.min_runs if isdefined(self.inputs.min_runs) else None,
+            strengths=strengths,
         )
         metadata.update({'Units': 's'})
 

@@ -26,7 +26,7 @@ def _save(data, path, dtype='float32'):
     return str(path)
 
 
-@pytest.mark.parametrize('method', ['mean', 'pca'])
+@pytest.mark.parametrize('method', ['mean', 'weighted-mean', 'pca'])
 def test_combine_delays_wf(tmp_path, method):
     """The combined map is written in the delay space, and fills each run's delay map."""
     from fmripost_rapidtide.workflows.delays import init_combine_delays_wf
@@ -35,7 +35,7 @@ def test_combine_delays_wf(tmp_path, method):
     shape = (6, 6, 6)
     shared = rng.uniform(-2, 4, size=shape)
     n_runs = 3
-    delays, masks = [], []
+    delays, masks, strengths = [], [], []
     for i_run in range(n_runs):
         delay = shared + rng.normal(scale=0.1, size=shape)
         mask = np.ones(shape, dtype='uint8')
@@ -48,6 +48,9 @@ def test_combine_delays_wf(tmp_path, method):
         delay[mask == 0] = 100.0
         delays.append(_save(delay, tmp_path / f'delay{i_run}.nii.gz'))
         masks.append(_save(mask, tmp_path / f'mask{i_run}.nii.gz', dtype='uint8'))
+        # The last run is barely correlated with the regressor
+        strength = np.full(shape, 0.01 if i_run == n_runs - 1 else 0.5)
+        strengths.append(_save(strength, tmp_path / f'strength{i_run}.nii.gz'))
 
     reference = _save(np.zeros(shape), tmp_path / 'reference.nii.gz')
     identity = DelayTransforms(to_space=(), from_space=(), from_space_inverse=(False,))
@@ -80,6 +83,8 @@ def test_combine_delays_wf(tmp_path, method):
         for i_run in range(n_runs):
             setattr(wf.inputs.inputnode, f'delay_map_{i_run}', delays[i_run])
             setattr(wf.inputs.inputnode, f'valid_mask_{i_run}', masks[i_run])
+            if method == 'weighted-mean':
+                setattr(wf.inputs.inputnode, f'strength_map_{i_run}', strengths[i_run])
 
         result = wf.run()
 
@@ -109,7 +114,13 @@ def test_combine_delays_wf(tmp_path, method):
     # Fit in fewer than two runs: not combined
     assert not combined_mask[:2].any()
     assert combined_mask[2:].all()
-    np.testing.assert_allclose(combined[2:], shared[2:], atol=0.15)
+    if method == 'weighted-mean':
+        # The average of the other runs, without the poorly fit one
+        well_fit = [nb.load(path).get_fdata()[2:] for path in delays[:-1]]
+        np.testing.assert_allclose(combined[2:], np.mean(well_fit, axis=0), atol=1e-3)
+        np.testing.assert_allclose(metadata['RunWeights'], [1.5, 1.5, 0], atol=1e-2)
+    else:
+        np.testing.assert_allclose(combined[2:], shared[2:], atol=0.15)
 
     for i_run in range(n_runs):
         final = nb.load(nodes[f'fill_delays_{i_run}'].result.outputs.out_file)
@@ -239,13 +250,14 @@ def _nodes(wf, *parts):
     ]
 
 
-def test_single_subject_wf_combines_delays():
+@pytest.mark.parametrize('method', ['mean', 'weighted-mean'])
+def test_single_subject_wf_combines_delays(method):
     """Both runs are fit twice and denoised with the combined delays."""
     from fmripost_rapidtide.workflows.base import init_single_subject_wf
 
     with mock_config():
         _add_run(config.execution.bids_dir)
-        config.workflow.combine_delays = 'mean'
+        config.workflow.combine_delays = method
         config.workflow.delay_space = 'T1w'
         try:
             wf = init_single_subject_wf('01')
@@ -254,6 +266,17 @@ def test_single_subject_wf_combines_delays():
             config.workflow.delay_space = None
 
     assert 'combine_delays_0_wf.combine' in wf.list_node_names()
+    # The correlations of the first fits only reach the combination that weights the runs
+    combine_wf = wf.get_node('combine_delays_0_wf')
+    strengths = {
+        dest_field
+        for _, dest, data in wf._graph.edges(data=True)
+        if dest is combine_wf
+        for source_field, dest_field in data['connect']
+        if source_field == 'outputnode.strength_map'
+    }
+    expected = {'inputnode.strength_map_0', 'inputnode.strength_map_1'}
+    assert strengths == (expected if method == 'weighted-mean' else set())
     for run in ('run_1', 'run_2'):
         fit = f'single_run_task_rest_{run}_'
         refit = f'rapidtide_combined_task_rest_{run}_'

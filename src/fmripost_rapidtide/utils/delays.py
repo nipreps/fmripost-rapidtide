@@ -465,6 +465,7 @@ def combine_delay_maps(
     weights: np.ndarray,
     method: str,
     min_runs: int | None = None,
+    strengths: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, dict]:
     """Combine the delay maps of several runs.
 
@@ -474,8 +475,12 @@ def combine_delay_maps(
         Each run's delay map, multiplied by its valid mask before being resampled.
     weights : (voxels, runs) array
         Each run's valid mask, resampled as the delay map.
-    method : ``'mean'`` or ``'pca'``
+    method : ``'mean'``, ``'weighted-mean'`` or ``'pca'``
         ``mean`` averages the delays of the runs that are valid in each voxel.
+        ``weighted-mean`` averages them too, but weights each run, in each voxel, by the
+        squared correlation of the voxel's signal with the sLFO regressor at that delay
+        (``strengths``): the share of the signal's variance the regressor explains.
+        Voxels without a correlation in any run are averaged without weights.
         ``pca`` fits a rank-one model, ``delay[voxel, run] = map[voxel] * weight[run]``,
         with the first component of an uncentered PCA (a singular value decomposition)
         of the voxels valid in every run. In voxels valid in only some runs, the map is
@@ -485,6 +490,9 @@ def combine_delay_maps(
     min_runs
         Number of runs a voxel must be valid in to be combined. Default: half of the
         runs, rounded up.
+    strengths : (voxels, runs) array
+        Each run's map of the maximum correlation, multiplied by its valid mask before
+        being resampled, as the delay map. Only used, and needed, by ``weighted-mean``.
 
     Returns
     -------
@@ -520,6 +528,26 @@ def combine_delay_maps(
 
     if method == 'mean':
         combined[mask] = np.nanmean(delays[mask], axis=1)
+        return combined, mask, metadata
+
+    if method == 'weighted-mean':
+        if strengths is None:
+            raise ValueError("The 'weighted-mean' method needs the runs' correlation strengths.")
+
+        strengths = np.asarray(strengths, dtype=float)
+        if strengths.shape != delay_maps.shape:
+            raise ValueError('strengths must have the shape of delay_maps.')
+
+        # Zero for the runs that are not valid in a voxel
+        voxel_weights = np.nan_to_num(_valid_delays(strengths, weights)) ** 2
+        unweighted = voxel_weights.sum(axis=1) == 0
+        voxel_weights[unweighted] = valid[unweighted]
+        voxel_weights = voxel_weights[mask] / voxel_weights[mask].sum(axis=1, keepdims=True)
+        combined[mask] = np.sum(np.nan_to_num(delays[mask]) * voxel_weights, axis=1)
+        if mask.any():
+            run_weights = voxel_weights.mean(axis=0)
+            metadata['RunWeights'] = (run_weights / run_weights.mean()).tolist()
+
         return combined, mask, metadata
 
     if method != 'pca':

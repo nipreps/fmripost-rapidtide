@@ -351,6 +351,7 @@ def test_resample_slfo(tmp_path):
     [
         ([], None, None),
         (['--combine-delays', 'mean'], 'mean', None),
+        (['--combine-delays', 'weighted-mean'], 'weighted-mean', None),
         (['--combine-delays', 'pca', '--delay-space', 'session'], 'pca', 'session'),
         (['--combine-delays', 'pca', '--delay-space', 'subject'], 'pca', 'subject'),
         (['--combine-delays', 'mean', '--delay-space', 'T1w'], 'mean', 'T1w'),

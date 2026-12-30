@@ -272,6 +272,8 @@ def init_rapidtide_fit_wf(
                 ('maxtimemap', 'inputnode.in_file'),
                 ('maskfile', 'inputnode.mask'),
             ]),
+            # Not written out, but it can weight the runs' delays
+            (rapidtide, outputnode, [('strengthmap', 'strength_map')]),
         ])  # fmt:skip
         return workflow
 
