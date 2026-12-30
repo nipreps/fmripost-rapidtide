@@ -350,6 +350,13 @@ Functional data postprocessing
             refit_wf.inputs.inputnode.skip_vols = run.skip_vols
             clean_datasinks(refit_wf, source_file=run.name_source)
 
+            if method == 'weighted-mean':
+                workflow.connect([
+                    (fit_single_run_wf, combine_wf, [
+                        ('outputnode.strength_map', f'inputnode.strength_map_{i_run}'),
+                    ]),
+                ])  # fmt:skip
+
             # Denoise the BOLD data using the combined delay map
             workflow.connect([
                 (fit_single_run_wf, combine_wf, [
@@ -732,17 +739,13 @@ def init_fit_single_run_wf(*, run: RunSetup, stage: str = 'single'):
         (rapidtide_wf, outputnode, [
             ('outputnode.rapidtide_root', 'rapidtide_root'),
             ('outputnode.delay_map', 'delay_map'),
+            ('outputnode.strength_map', 'strength_map'),
             ('outputnode.lagtcgenerator', 'lagtcgenerator'),
             ('outputnode.valid_mask', 'valid_mask'),
             ('outputnode.runoptions', 'runoptions'),
             ('outputnode.timeseries', 'timeseries'),
         ]),
     ])  # fmt:skip
-    if stage != 'initial':
-        # The initial fit of combined delays writes no strength map: the refit does
-        workflow.connect([
-            (rapidtide_wf, outputnode, [('outputnode.strength_map', 'strength_map')]),
-        ])  # fmt:skip
 
     return clean_datasinks(workflow, source_file=run.name_source)
 

@@ -81,6 +81,54 @@ def test_combine_mean_partial_weights():
     np.testing.assert_allclose(combined, [2.0])
 
 
+def test_combine_weighted_mean():
+    delays = np.array(
+        [
+            [1.0, 4.0, 7.0],
+            [0.0, 4.0, 2.0],  # invalid in the first run
+            [1.0, 2.0, 6.0],  # no correlation in any run
+            [5.0, 0.0, 0.0],  # valid in one run only
+        ]
+    )
+    strengths = np.array(
+        [
+            [0.2, 0.4, 0.0],
+            [0.0, 0.3, 0.3],
+            [0.0, 0.0, 0.0],
+            [0.5, 0.0, 0.0],
+        ]
+    )
+    weights = _weights(4, 3, missing=[(1, 0), (3, 1), (3, 2)])
+    combined, mask, metadata = combine_delay_maps(
+        delays,
+        weights,
+        'weighted-mean',
+        strengths=strengths,
+    )
+    # The squared correlations of the first voxel are 1:4:0
+    np.testing.assert_allclose(combined, [17 / 5, 3.0, 3.0, 0.0])
+    assert mask.tolist() == [True, True, True, False]
+    assert metadata['CombinationMethod'] == 'weighted-mean'
+    # Averages over the combined voxels, of (1/5, 4/5, 0), (0, 1/2, 1/2) and (1/3, 1/3, 1/3)
+    expected = np.array([1 / 5 + 1 / 3, 4 / 5 + 1 / 2 + 1 / 3, 1 / 2 + 1 / 3])
+    np.testing.assert_allclose(metadata['RunWeights'], expected)
+
+
+def test_combine_weighted_mean_partial_weights():
+    """The correlations are divided by the resampled masks too, as the delays."""
+    delays = np.array([[0.5 * 4.0, 2.0]])
+    weights = np.array([[0.5, 1.0]])
+    strengths = np.array([[0.5 * 0.6, 0.6]])
+    combined, _, metadata = combine_delay_maps(
+        delays,
+        weights,
+        'weighted-mean',
+        strengths=strengths,
+    )
+    np.testing.assert_allclose(combined, [3.0])
+    np.testing.assert_allclose(metadata['RunWeights'], [1.0, 1.0])
+
+
 def test_combine_pca_recovers_shared_map():
     rng = np.random.default_rng(0)
     shared = rng.uniform(-3, 6, size=500)
@@ -183,6 +231,17 @@ def test_combine_errors():
 
     with pytest.raises(ValueError, match='Unknown method'):
         combine_delay_maps(np.ones((3, 2)), np.ones((3, 2)), 'median')
+
+    with pytest.raises(ValueError, match='needs the runs'):
+        combine_delay_maps(np.ones((3, 2)), np.ones((3, 2)), 'weighted-mean')
+
+    with pytest.raises(ValueError, match='shape of delay_maps'):
+        combine_delay_maps(
+            np.ones((3, 2)),
+            np.ones((3, 2)),
+            'weighted-mean',
+            strengths=np.ones((3, 1)),
+        )
 
     with pytest.raises(ValueError, match='too few'):
         combine_delay_maps(np.ones((3, 4)), _weights(3, 4, missing=[(0, 0)]), 'pca')

@@ -46,13 +46,15 @@ Combining delay maps across runs
 --------------------------------
 
 Delay maps estimated from a single run are noisy.
-With ``--combine-delays mean`` or ``--combine-delays pca``, the delay maps of the runs
+With ``--combine-delays`` (``mean``, ``weighted-mean`` or ``pca``), the delay maps of the runs
 are combined, and each run is denoised with the combined map:
 
 1.  rapidtide is fit on each run, as above.
 2.  Each run's delay map is resampled, within the voxels rapidtide fit, to the delay space
     (``--delay-space``, written as for ``--output-spaces``) with linear interpolation.
-3.  The maps are averaged (``mean``), or fit with a rank-one model whose map and run weights
+3.  The maps are averaged (``mean``); averaged with each run weighted, in each voxel, by the
+    squared correlation between the voxel's signal and the sLFO regressor, so that poor fits
+    count less (``weighted-mean``); or fit with a rank-one model whose map and run weights
     come from the first component of an uncentered principal component analysis of the
     voxels valid in every run (``pca``).
     Only voxels valid in at least half of the runs are combined.

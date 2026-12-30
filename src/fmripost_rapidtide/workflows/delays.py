@@ -30,7 +30,7 @@ def init_combine_delays_wf(*, group, space: str, spec: dict, method: str, name: 
     space, spec
         The delay space (``--delay-space``).
     method
-        ``mean`` or ``pca`` (``--combine-delays``).
+        ``mean``, ``weighted-mean`` or ``pca`` (``--combine-delays``).
     name
         Name of the workflow.
 
@@ -40,6 +40,9 @@ def init_combine_delays_wf(*, group, space: str, spec: dict, method: str, name: 
         Delay map of the ``i``-th run of the group, in its BOLD reference.
     valid_mask_<i>
         Rapidtide's fit mask of the ``i``-th run.
+    strength_map_<i>
+        Map of the maximum correlation of the ``i``-th run, which weights its delays
+        (only with ``weighted-mean``).
 
     Outputs
     -------
@@ -71,7 +74,9 @@ def init_combine_delays_wf(*, group, space: str, spec: dict, method: str, name: 
     # Placed between the descriptions of the fits and of the denoising
     workflow.__desc__ = describe_delay_combination(method, space, spec)
 
-    inputs = [f'{field}_{i}' for i in range(n_runs) for field in ('delay_map', 'valid_mask')]
+    weighted = method == 'weighted-mean'
+    fields = ('delay_map', 'valid_mask', *(['strength_map'] if weighted else []))
+    inputs = [f'{field}_{i}' for i in range(n_runs) for field in fields]
     inputnode = pe.Node(niu.IdentityInterface(fields=inputs), name='inputnode')
     outputnode = pe.Node(
         niu.IdentityInterface(fields=[f'delay_map_{i}' for i in range(n_runs)]),
@@ -106,6 +111,13 @@ def init_combine_delays_wf(*, group, space: str, spec: dict, method: str, name: 
         (merge_delays, combine, [('out', 'delay_maps')]),
         (merge_weights, combine, [('out', 'weights')]),
     ])  # fmt:skip
+    if weighted:
+        merge_strengths = pe.Node(
+            niu.Merge(n_runs),
+            name='merge_strengths',
+            run_without_submitting=True,
+        )
+        workflow.connect([(merge_strengths, combine, [('out', 'strengths')])])
 
     for i_run, (run, transforms) in enumerate(zip(group.runs, group.transforms, strict=True)):
         mask_delay = pe.Node(MaskDelayMap(), name=f'mask_delay_{i_run}')
@@ -116,22 +128,36 @@ def init_combine_delays_wf(*, group, space: str, spec: dict, method: str, name: 
             ]),
         ])  # fmt:skip
 
+        to_resample = [
+            ('file', mask_delay, 'out_file', merge_delays),
+            ('weight', mask_delay, 'out_weight', merge_weights),
+        ]
+        if weighted:
+            mask_strength = pe.Node(MaskDelayMap(), name=f'mask_strength_{i_run}')
+            workflow.connect([
+                (inputnode, mask_strength, [
+                    (f'strength_map_{i_run}', 'delay_map'),
+                    (f'valid_mask_{i_run}', 'mask'),
+                ]),
+            ])  # fmt:skip
+            to_resample.append(('strength', mask_strength, 'out_file', merge_strengths))
+
         # To the delay space
-        for image, merge in (('out_file', merge_delays), ('out_weight', merge_weights)):
+        for label, source, image, merge in to_resample:
             to_space = pe.Node(
                 NiPostResampleImage(
                     transforms=list(transforms.to_space),
                     order=1,
                     output_dtype='float32',
                 ),
-                name=f'{image.removeprefix("out_")}_to_space_{i_run}',
+                name=f'{label}_to_space_{i_run}',
                 mem_gb=run.mem_gb['filesize'],
             )
             if transforms.to_space_inverse:
                 to_space.inputs.inverse = list(transforms.to_space_inverse)
 
             workflow.connect([
-                (mask_delay, to_space, [(image, 'in_file')]),
+                (source, to_space, [(image, 'in_file')]),
                 (delay_ref, to_space, [(ref_output, 'target_ref')]),
                 (to_space, merge, [('out_file', f'in{i_run + 1}')]),
             ])  # fmt:skip
@@ -305,6 +331,11 @@ def describe_delay_combination(method: str, space: str, spec: dict) -> str:
 
     if method == 'mean':
         combination = 'averaged across the runs that were valid in each voxel'
+    elif method == 'weighted-mean':
+        combination = (
+            'averaged across the runs that were valid in each voxel, weighted by the squared '
+            "correlation between the voxel's signal and the sLFO regressor in each run"
+        )
     else:
         combination = (
             'combined with a rank-one model of the runs, fit by an uncentered principal '

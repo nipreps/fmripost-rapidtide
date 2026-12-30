@@ -148,6 +148,9 @@ one. Its sidecar records the ``CombinationMethod``, the ``NumberOfRuns``, the ``
 and the ``Sources``. With ``--combine-delays pca``, it also records the ``VarianceExplained`` by the
 component, and the ``RunWeights`` (scaled to a mean of 1): a run with a low weight agrees poorly
 with the others.
+With ``--combine-delays weighted-mean``, the weights differ between voxels, and ``RunWeights`` holds
+each run's average weight across the combined voxels (also scaled to a mean of 1): a run with a low
+weight was fit poorly.
 
 ``recording-oversampled_desc-sLFO_timeseries`` holds the series rapidtide computes at its
 oversampled rate, a multiple of the BOLD sampling rate: the sLFO regressor used in each pass

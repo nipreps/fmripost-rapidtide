@@ -657,8 +657,8 @@ class workflow(_Config):
     """Raise an error, instead of a warning, when the pipeline's checks of its inputs
     or outputs fail."""
     combine_delays = None
-    """Combine the delay maps of the runs (``mean`` or ``pca``), then fit rapidtide
-    again with the combined map, or ``None`` to use each run's own delay map."""
+    """Combine the delay maps of the runs (``mean``, ``weighted-mean`` or ``pca``), then fit
+    rapidtide again with the combined map, or ``None`` to use each run's own delay map."""
     delay_space = None
     """The space the delay maps are combined in (``--delay-space``), as a string
     parsed by :func:`~fmripost_rapidtide.utils.delays.parse_delay_space`; ``None`` for
