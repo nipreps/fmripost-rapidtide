@@ -206,6 +206,11 @@ def test_rapidtide_fit_stages(tmp_path, stage, fixdelay, delays, delay_desc, wri
     # Both fits of a run use the same masks, which are shown once
     assert (wf.get_node('ds_report_masks') is not None) == (stage != 'combined')
 
+    # The correlation peak, and so its width, is only fit when the delays are not fixed
+    writes_width = stage == 'single' and fixdelay is None
+    width_nodes = [name for name in wf.list_node_names() if 'correlationwidthmap' in name]
+    assert bool(width_nodes) == writes_width
+
     # The combined map reaches rapidtide only in the combined stage
     connected = {
         (source.name, dest.name)

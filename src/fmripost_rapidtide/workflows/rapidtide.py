@@ -390,6 +390,11 @@ def init_rapidtide_fit_wf(
             True,
         ],
     }
+
+    # Without a fit of the correlation peak, rapidtide sets every width to 1
+    if stage == 'combined' or config.workflow.fixdelay is not None:
+        del map_dict['correlationwidthmap']
+
     for image, (title, metric, cmap, xlabel, nonnegative) in map_dict.items():
         report_wf = init_rapidtide_map_reporting_wf(
             title=title,
