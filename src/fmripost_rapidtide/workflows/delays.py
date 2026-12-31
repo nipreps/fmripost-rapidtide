@@ -25,7 +25,7 @@ def init_combine_delays_wf(*, group, space: str, spec: dict, method: str, name: 
 
     Parameters
     ----------
-    group : :class:`~fmripost_rapidtide.utils.delays.DelayGroup`
+    group : :class:`~fmripost.utils.groups.RunGroup`
         The runs and their transforms.
     space, spec
         The delay space (``--delay-space``).
@@ -51,6 +51,7 @@ def init_combine_delays_wf(*, group, space: str, spec: dict, method: str, name: 
 
     """
     from fmripost.interfaces.nipost import NiPostResampleImage
+    from fmripost.utils.groups import group_name_source, run_labels, shared_space_entities
     from niworkflows.engine.workflows import LiterateWorkflow as Workflow
     from niworkflows.interfaces.nibabel import GenerateSamplingReference
 
@@ -63,11 +64,7 @@ def init_combine_delays_wf(*, group, space: str, spec: dict, method: str, name: 
         MaskDelayMap,
     )
     from fmripost_rapidtide.interfaces.reportlets import StatisticalMapRPT
-    from fmripost_rapidtide.utils.delays import (
-        delay_space_entities,
-        group_name_source,
-        run_labels,
-    )
+    from fmripost_rapidtide.utils.delays import GROUP_ENTITIES
 
     n_runs = len(group.runs)
     workflow = Workflow(name=name)
@@ -147,15 +144,13 @@ def init_combine_delays_wf(*, group, space: str, spec: dict, method: str, name: 
             to_space = pe.Node(
                 NiPostResampleImage(
                     transforms=list(transforms.to_space),
+                    inverse=list(transforms.to_space_inverse),
                     order=1,
                     output_dtype='float32',
                 ),
                 name=f'{label}_to_space_{i_run}',
                 mem_gb=run.mem_gb['filesize'],
             )
-            if transforms.to_space_inverse:
-                to_space.inputs.inverse = list(transforms.to_space_inverse)
-
             workflow.connect([
                 (source, to_space, [(image, 'in_file')]),
                 (delay_ref, to_space, [(ref_output, 'target_ref')]),
@@ -189,7 +184,7 @@ def init_combine_delays_wf(*, group, space: str, spec: dict, method: str, name: 
         ])  # fmt:skip
 
     # The combined map, in the delay space
-    name_source = group_name_source([run.name_source for run in group.runs])
+    name_source = group_name_source([run.name_source for run in group.runs], GROUP_ENTITIES)
     merge_sources = pe.Node(
         niu.Merge(n_runs),
         name='merge_sources',
@@ -215,7 +210,7 @@ def init_combine_delays_wf(*, group, space: str, spec: dict, method: str, name: 
             compress=True,
             desc='combineddelay',
             suffix='boldmap',
-            **delay_space_entities(space, spec),
+            **shared_space_entities(space, spec),
         ),
         name='ds_combined',
         mem_gb=estimate_datasink_mem_gb(),
@@ -227,7 +222,7 @@ def init_combine_delays_wf(*, group, space: str, spec: dict, method: str, name: 
             compress=True,
             desc='combineddelay',
             suffix='mask',
-            **delay_space_entities(space, spec),
+            **shared_space_entities(space, spec),
         ),
         name='ds_combined_mask',
         mem_gb=estimate_datasink_mem_gb(),
@@ -284,7 +279,7 @@ def init_combine_delays_wf(*, group, space: str, spec: dict, method: str, name: 
                 datatype='figures',
                 desc=desc,
                 suffix='boldmap',
-                **delay_space_entities(space, spec),
+                **shared_space_entities(space, spec),
             ),
             name=f'ds_report_{desc}',
             mem_gb=estimate_datasink_mem_gb(),
@@ -321,12 +316,12 @@ def _sources(metadata, sources, output_dir):
 
 def describe_delay_combination(method: str, space: str, spec: dict) -> str:
     """Describe the combination of the delay maps, for the boilerplate."""
-    from fmripost_rapidtide.utils.delays import SHARED_BOLD_REFERENCES, delay_space_entities
+    from fmripost.utils.groups import SHARED_BOLD_REFERENCES, shared_space_entities
 
     if space in SHARED_BOLD_REFERENCES:
         where = f'the {space}-level BOLD reference of *fMRIPrep* (`--bold-coreg-level {space}`)'
     else:
-        entities = delay_space_entities(space, spec)
+        entities = shared_space_entities(space, spec)
         where = ', '.join(f'{key}-{value}' for key, value in entities.items())
 
     if method == 'mean':

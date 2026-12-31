@@ -6,10 +6,10 @@ import json
 import nibabel as nb
 import numpy as np
 import pytest
+from fmripost.utils.groups import RunGroup, SharedSpaceTransforms
 from fmripost.workflows.resampling import TargetGrid
 
 from fmripost_rapidtide import config
-from fmripost_rapidtide.utils.delays import DelayGroup, DelayTransforms
 from fmripost_rapidtide.utils.docs import mock_config
 
 
@@ -53,7 +53,12 @@ def test_combine_delays_wf(tmp_path, method):
         strengths.append(_save(strength, tmp_path / f'strength{i_run}.nii.gz'))
 
     reference = _save(np.zeros(shape), tmp_path / 'reference.nii.gz')
-    identity = DelayTransforms(to_space=(), from_space=(), from_space_inverse=(False,))
+    identity = SharedSpaceTransforms(
+        to_space=(),
+        to_space_inverse=(False,),
+        from_space=(),
+        from_space_inverse=(False,),
+    )
     runs = tuple(
         _Run(
             bold_file=f'/data/sub-01/ses-1/func/sub-01_ses-1_task-rest_run-{i}_bold.nii.gz',
@@ -62,7 +67,7 @@ def test_combine_delays_wf(tmp_path, method):
         )
         for i in range(n_runs)
     )
-    group = DelayGroup(
+    group = RunGroup(
         key=reference,
         runs=runs,
         transforms=(identity,) * n_runs,
@@ -380,7 +385,7 @@ def test_combine_delays_wf_inverse(tmp_path):
         xfms.append(str(tmp_path / name))
 
     coreg, to_std, from_std, std2tpl = xfms
-    transforms = DelayTransforms(
+    transforms = SharedSpaceTransforms(
         to_space=(coreg, to_std, std2tpl),
         to_space_inverse=(False, False, False),
         from_space=(std2tpl, from_std, coreg),
@@ -395,7 +400,7 @@ def test_combine_delays_wf_inverse(tmp_path):
         )
         for i in range(2)
     )
-    group = DelayGroup(
+    group = RunGroup(
         key='sub-01',
         runs=runs,
         transforms=(transforms, transforms),
