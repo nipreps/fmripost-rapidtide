@@ -594,6 +594,10 @@ def fill_delay_map(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Fill a run's delay map with the combined delays, where they are defined.
 
+    The delays are limited to rapidtide's default search range, in which it fits them.
+    A run's own delays may be slightly past the range they were estimated in, and
+    rapidtide hangs when a fixed delay is past the last lag of its correlation function.
+
     Parameters
     ----------
     combined
@@ -612,9 +616,14 @@ def fill_delay_map(
         Where the combined delays were used.
 
     """
+    from rapidtide.workflows.rapidtide_parser import DEFAULT_LAGMAX, DEFAULT_LAGMIN
+
     combined_delays = _valid_delays(combined, weights)
     used = ~np.isnan(combined_delays)
-    return np.where(used, combined_delays, run_delays), used
+    delays = np.where(used, combined_delays, run_delays)
+    # The last lag may be a rounding error short of the end of the range
+    margin = 0.01
+    return np.clip(delays, DEFAULT_LAGMIN + margin, DEFAULT_LAGMAX - margin), used
 
 
 def run_labels(name_sources: Sequence[str]) -> list[str]:

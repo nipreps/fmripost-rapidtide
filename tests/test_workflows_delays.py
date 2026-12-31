@@ -45,7 +45,7 @@ def test_combine_delays_wf(tmp_path, method):
             mask[1] = 0
 
         # rapidtide's values outside its fit mask must not leak into the combination
-        delay[mask == 0] = 100.0
+        delay[mask == 0] = 25.0
         delays.append(_save(delay, tmp_path / f'delay{i_run}.nii.gz'))
         masks.append(_save(mask, tmp_path / f'mask{i_run}.nii.gz', dtype='uint8'))
         # The last run is barely correlated with the regressor
