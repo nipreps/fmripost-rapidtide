@@ -5,17 +5,16 @@ import dataclasses
 import numpy as np
 import pytest
 from fmripost.utils.collect import RunInputs
+from fmripost.utils.groups import group_name_source
 
 from fmripost_rapidtide.utils.delays import (
+    GROUP_ENTITIES,
     combine_delay_maps,
-    delay_group_key,
     delay_map_agreement,
     delay_map_spread,
-    delay_transforms,
     fill_delay_map,
     parse_delay_space,
     plan_delay_groups,
-    run_labels,
 )
 
 
@@ -215,14 +214,19 @@ def test_delay_map_spread():
     assert coverage.tolist() == [3, 2, 1, 0]
 
 
-def test_run_labels():
-    sources = [
-        '/data/sub-01/ses-1/func/sub-01_ses-1_task-a_run-1_bold.nii.gz',
-        '/data/sub-01/ses-2/func/sub-01_ses-2_task-a_run-1_bold.nii.gz',
-    ]
-    assert run_labels(sources) == ['ses-1', 'ses-2']
-    # Nothing differs: the full names
-    assert run_labels(sources[:1] * 2) == ['sub-01_ses-1_task-a_run-1'] * 2
+@pytest.mark.parametrize(
+    ('names', 'expected'),
+    [
+        # Not named with the task or run, even if every run has the same one
+        (['ses-1_task-a_run-1', 'ses-1_task-a_run-1'], 'ses-1/func/sub-01_ses-1_bold.nii.gz'),
+        (['ses-1_task-a', 'ses-2_task-a'], 'func/sub-01_bold.nii.gz'),
+        (['task-a_echo-2', 'task-b_echo-2'], 'func/sub-01_echo-2_bold.nii.gz'),
+    ],
+)
+def test_group_entities(names, expected):
+    """The combined maps are named with the session and echo that the runs share."""
+    sources = [f'/data/sub-01/func/sub-01_{name}_bold.nii.gz' for name in names]
+    assert group_name_source(sources, GROUP_ENTITIES) == f'/data/sub-01/{expected}'
 
 
 def test_combine_errors():
@@ -264,7 +268,7 @@ def test_fill_delay_map_limits_delays():
     assert not used.any()
 
 
-def _run_inputs(tmp_path, level='run', session='1', anat_session=None, templates=()):
+def _run_inputs(tmp_path, level='run', session='1', anat_session=None):
     """RunInputs of a run coregistered at ``level``, with fake file names."""
     func = tmp_path / 'sub-01' / f'ses-{session}' / 'func'
     prefix = f'sub-01_ses-{session}_task-rest'
@@ -290,92 +294,7 @@ def _run_inputs(tmp_path, level='run', session='1', anat_session=None, templates
         coreg_chain=chain,
         boldrefs=boldrefs,
         anat={'t1w_preproc': str(tmp_path / f'sub-01{anat_label}_desc-preproc_T1w.nii.gz')},
-        anat2std={t: str(tmp_path / f'from-T1w_to-{t}_xfm.h5') for t in templates},
-        std2anat={t: str(tmp_path / f'from-{t}_to-T1w_xfm.h5') for t in templates},
     )
-
-
-@pytest.mark.parametrize('level', ['session', 'subject'])
-def test_delay_transforms_shared_reference(tmp_path, level):
-    run_inputs = _run_inputs(tmp_path, level=level)
-    transforms = delay_transforms(run_inputs, level)
-    # Only the run-to-session (or subject) transform, inverted on the way back
-    assert transforms.to_space == run_inputs.coreg_chain[:1]
-    assert transforms.from_space == run_inputs.coreg_chain[:1]
-    assert transforms.from_space_inverse == (True,)
-    assert delay_group_key(run_inputs, level) == run_inputs.boldrefs[level]
-
-
-@pytest.mark.parametrize(
-    ('level', 'space'),
-    [('run', 'session'), ('run', 'subject'), ('session', 'subject'), ('subject', 'session')],
-)
-def test_delay_transforms_undefined_reference(tmp_path, level, space):
-    """The session and subject spaces need fMRIPrep to have defined them."""
-    run_inputs = _run_inputs(tmp_path, level=level)
-    with pytest.raises(ValueError, match=f'--bold-coreg-level {space}'):
-        delay_transforms(run_inputs, space)
-
-
-@pytest.mark.parametrize('level', ['run', 'session'])
-def test_delay_transforms_anat(tmp_path, level):
-    run_inputs = _run_inputs(tmp_path, level=level)
-    chain = run_inputs.coreg_chain
-    transforms = delay_transforms(run_inputs, 'T1w')
-    assert transforms.to_space == chain
-    assert transforms.from_space == tuple(reversed(chain))
-    assert transforms.from_space_inverse == (True,) * len(chain)
-    assert delay_group_key(run_inputs, 'T1w') == run_inputs.anat['t1w_preproc']
-
-
-def test_delay_transforms_template(tmp_path):
-    run_inputs = _run_inputs(tmp_path, level='session', templates=['MNI152NLin6Asym'])
-    chain = run_inputs.coreg_chain
-    transforms = delay_transforms(run_inputs, 'MNI152NLin6Asym', {'res': '2'})
-    anat2std = run_inputs.anat2std['MNI152NLin6Asym']
-    std2anat = run_inputs.std2anat['MNI152NLin6Asym']
-    assert transforms.to_space == (*chain, anat2std)
-    assert transforms.to_space_inverse == (False, False, False)
-    # The template-to-anatomical transform, not the inverse of the forward warp
-    assert transforms.from_space == (std2anat, *reversed(chain))
-    assert transforms.from_space_inverse == (False, True, True)
-    assert delay_group_key(run_inputs, 'MNI152NLin6Asym', {'res': '2'}) == 'sub-01'
-
-    for missing in (
-        dataclasses.replace(run_inputs, std2anat={}),
-        dataclasses.replace(run_inputs, anat2std={}),
-    ):
-        with pytest.raises(ValueError, match='in MNI152NLin6Asym: missing transform chain'):
-            delay_transforms(missing, 'MNI152NLin6Asym', {'res': '2'})
-
-
-def test_delay_transforms_template_chain(tmp_path):
-    """A template reached only through a chain of transforms, and back."""
-    run_inputs = _run_inputs(tmp_path, level='run')
-    to_std = str(tmp_path / 'sub-01_from-T1w_to-MNI152NLin2009cAsym_mode-image_xfm.h5')
-    from_std = str(tmp_path / 'sub-01_from-MNI152NLin2009cAsym_to-T1w_mode-image_xfm.h5')
-    # A linear transform between templates, which may be inverted
-    std2custom = str(tmp_path / 'from-MNI152NLin2009cAsym_to-MNI152Lin_mode-image_xfm.txt')
-    run_inputs = dataclasses.replace(run_inputs, anat_xfms=(to_std, from_std, std2custom))
-    [coreg] = run_inputs.coreg_chain
-
-    transforms = delay_transforms(run_inputs, 'MNI152Lin')
-    assert transforms.to_space == (coreg, to_std, std2custom)
-    assert transforms.to_space_inverse == (False, False, False)
-    # fMRIPrep's transform from the template, not the inverse of its nonlinear warp
-    assert transforms.from_space == (std2custom, from_std, coreg)
-    assert transforms.from_space_inverse == (True, False, True)
-
-    # In the anatomical reference, nothing beyond the coregistration
-    transforms = delay_transforms(run_inputs, 'T1w')
-    assert transforms.to_space == (coreg,)
-    assert transforms.from_space == (coreg,)
-    assert transforms.from_space_inverse == (True,)
-
-    # Without an anatomical reference, ``anat`` names no space
-    no_anat = dataclasses.replace(run_inputs, anat={})
-    with pytest.raises(ValueError, match='in anat: missing transform chain'):
-        delay_transforms(no_anat, 'anat')
 
 
 @dataclasses.dataclass(frozen=True)
@@ -416,9 +335,6 @@ def test_plan_delay_groups(tmp_path):
     groups = plan_delay_groups(runs, 'T1w')
     assert [len(group.runs) for group in groups] == [2, 1]
 
-    # Every run can be resampled to a template: combined across sessions
-    assert {delay_group_key(run.run_inputs, 'MNI152NLin6Asym') for run in runs} == {'sub-01'}
-
 
 def test_plan_delay_groups_failures(tmp_path):
     """Every run missing what the delay space needs is reported."""
@@ -430,3 +346,13 @@ def test_plan_delay_groups_failures(tmp_path):
         plan_delay_groups(runs, 'session')
 
     assert str(excinfo.value).count('coregistered the run at the run level') == 2
+
+
+def test_plan_delay_groups_lone_failure(tmp_path):
+    """A run that misses the delay space is an error, even if it has no run to combine with."""
+    runs = [
+        _run(_run_inputs(tmp_path, level='session', session='1')),
+        _run(_run_inputs(tmp_path, level='run', session='2')),
+    ]
+    with pytest.raises(ValueError, match='the delay map of sub-01_ses-2'):
+        plan_delay_groups(runs, 'session')
