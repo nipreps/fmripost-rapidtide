@@ -256,6 +256,14 @@ def test_fill_delay_map():
     assert used.tolist() == [True, True, False]
 
 
+def test_fill_delay_map_limits_delays():
+    """Rapidtide hangs on fixed delays past the end of its default search range."""
+    run_delays = np.array([-31.0, -29.0, 29.0, 31.7])
+    delays, used = fill_delay_map(np.zeros(4), np.zeros(4), run_delays)
+    np.testing.assert_allclose(delays, [-29.99, -29.0, 29.0, 29.99])
+    assert not used.any()
+
+
 def _run_inputs(tmp_path, level='run', session='1', anat_session=None, templates=()):
     """RunInputs of a run coregistered at ``level``, with fake file names."""
     func = tmp_path / 'sub-01' / f'ses-{session}' / 'func'
